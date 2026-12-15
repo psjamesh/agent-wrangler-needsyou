@@ -495,7 +495,9 @@ export function createInboxView(el, api, {
 
   function stepsFor(item) {
     let form = steps.get(item.id);
-    if (!form) steps.set(item.id, (form = { step: 0, picks: {}, skipped: {} }));
+    // Keyed by agent-chosen question ids, so no prototype: an id such as
+    // `constructor` must not read as already skipped or picked.
+    if (!form) steps.set(item.id, (form = { step: 0, picks: Object.create(null), skipped: Object.create(null) }));
     for (const [qid, optionId] of Object.entries(form.picks)) {
       const q = item.questions.find((x) => x.id === qid);
       if (!q?.options.some((o) => o.id === optionId)) delete form.picks[qid];

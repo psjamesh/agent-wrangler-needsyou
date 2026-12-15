@@ -1952,3 +1952,29 @@ test('question text never becomes markup', () => {
   assert.equal(v.q('.ibx-option img'), null);
   assert.equal(globalThis.pwned, undefined);
 });
+
+test('a question id that names an Object property keeps its answer', () => {
+  for (const id of ['constructor', 'tostring', 'hasownproperty']) {
+    const v = mountView();
+    const base = twoQuestions();
+    const d = twoQuestions({ questions: [{ ...base.questions[0], id }, { ...base.questions[1], id: `${id}-2` }] });
+    v.view.update(graphOf([d]));
+    v.view.select(d.id);
+    v.q('.ibx-option[data-option-id="yes"]').click();
+    typeIn(v, 'after the freeze');
+    v.q('.ibx-step-next').click();
+    assert.deepEqual([...v.el.querySelectorAll('.ibx-summary-item')].map((li) => [...li.querySelectorAll('.ibx-summary-line')].map(text)), [['Choice: Yes'], ['Answer: after the freeze']], id);
+    v.q('.ibx-submit').click();
+    assert.deepEqual(v.sent.at(-1).answers, [{ questionId: id, optionId: 'yes', text: null }, { questionId: `${id}-2`, optionId: null, text: 'after the freeze' }], id);
+
+    const w = mountView();
+    const e = twoQuestions({ questions: [{ ...base.questions[0], id }, { ...base.questions[1], id: 'other' }] });
+    w.view.update(graphOf([e]));
+    w.view.select(e.id);
+    typeIn(w, 'ask the platform team');
+    w.q('.ibx-step-next').click();
+    w.q('.ibx-step-skip').click();
+    w.q('.ibx-submit').click();
+    assert.deepEqual(w.sent.at(-1).answers, [{ questionId: id, optionId: null, text: 'ask the platform team' }, { questionId: 'other', optionId: null, text: null }], id);
+  }
+});
