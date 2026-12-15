@@ -28,8 +28,35 @@ export const CARDS = {
 export const ARCHIVED_ASKS = [
   { kind: 'approval', title: 'Delete the caching spike branch?', options: [{ id: 'yes', label: 'Delete it' }, { id: 'no', label: 'Keep it' }] },
   { kind: 'decision', title: 'Keep the spike notes in the wiki?', options: [{ id: 'drop', label: 'Drop them' }, { id: 'keep', label: 'Keep them (Recommended)' }] },
+  {
+    kind: 'decision',
+    title: 'Three decisions to wrap up the caching spike',
+    body: 'The spike is done: a read-through cache cut p95 checkout latency from 420 ms to 180 ms.',
+    questions: [
+      {
+        id: 'ship',
+        title: 'Ship the cache behind a flag?',
+        body: 'It needs a Redis instance in each region. The flag lets us roll it out one region at a time.',
+        options: [
+          { id: 'no', label: 'Not yet', description: 'Keep it on the branch.' },
+          { id: 'flag', label: 'Ship behind a flag (Recommended)', description: 'Off by default; on in eu-west first.' },
+          { id: 'on', label: 'Ship it on', description: 'Every region at once.' },
+        ],
+      },
+      {
+        id: 'ttl',
+        title: 'Which cache lifetime?',
+        options: [{ id: 'ttl-60', label: '60 seconds (Recommended)' }, { id: 'ttl-300', label: '5 minutes' }],
+      },
+      {
+        id: 'owner',
+        title: 'Who owns the Redis instances?',
+        options: [{ id: 'platform', label: 'Platform team (Recommended)' }, { id: 'us', label: 'This team' }],
+      },
+    ],
+  },
 ];
-export const [CARD_TITLE, TOAST_TITLE] = ARCHIVED_ASKS.map((a) => a.title);
+export const [CARD_TITLE, TOAST_TITLE, MULTI_TITLE] = ARCHIVED_ASKS.map((a) => a.title);
 
 const [dir, repo] = process.argv.slice(2);
 if (dir && import.meta.url === pathToFileURL(process.argv[1]).href) {

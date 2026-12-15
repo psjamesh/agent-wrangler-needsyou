@@ -78,6 +78,8 @@ What it covers:
 - a one-click answer on the card, and on a toast with option buttons (both to
   the archived card), then needs that clear on their own and the read-only
   resolved view
+- a request with three questions (on the archived card): its toast with only
+  **View request**, a question step, the review, and the answers once sent
 - the Light theme and a 375 px width
 
 To get the status needs, it rewrites the state frames that the browser receives
