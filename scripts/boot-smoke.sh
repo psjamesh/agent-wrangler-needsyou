@@ -44,6 +44,9 @@ const request = makeRequestHumanInputTool();
 const asks = [
   { kind: 'approval', title: 'Smoke: approve?', options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] },
   { kind: 'decision', title: 'Smoke: another approach?', options: [{ id: 'a', label: 'A' }], allow_free_text: false },
+  { kind: 'decision', title: 'Smoke: restated?', options: [{ id: 'a', label: 'A' }], dedupe_key: 'restated' },
+  { kind: 'question', title: 'Smoke: cut off mid-send?' },
+  { kind: 'question', title: 'Smoke: dismissed unanswered?' },
 ];
 const seeded = [];
 for (const args of asks) {
@@ -51,6 +54,11 @@ for (const args of asks) {
   if (result.isError) throw new Error(JSON.stringify(result));
   seeded.push(result.structuredContent.id);
 }
+// The agent restates one (revision 2), and one answer is cut off mid-send by
+// the "restart" between this seed and the boot.
+await request.handler({ host, caller: 'smoke-archived' }, { ...asks[2], title: 'Smoke: restated, now with B?', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+store.answer(seeded[3], { text: 'sent before the restart' });
+store.beginDelivery(seeded[3]);
 fs.writeFileSync(path.join(process.argv[2], 'smoke-requests.json'), JSON.stringify(seeded));
 const now = Date.now();
 const card = (intent, extra = {}) => ({ short: 'smoke', tmux: null, cwd: null, agent: 'claude', intent, createdAt: now, archived: false, ...extra });

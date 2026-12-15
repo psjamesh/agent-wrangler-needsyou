@@ -16,6 +16,10 @@
 //   - inbox-answer reaches host.deliver: to an archived card it is refused and
 //     recorded as a failed delivery (nothing is woken or launched); inbox-retry
 //     fails the same way and counts the attempt
+//   - an answer against an earlier revision is refused and the request stays
+//     open; an answer cut off by a restart comes back uncertain and is resent
+//     only with confirm; dismissing an unanswered request records its closure
+//     notice (refused by the archived card)
 //   - inbox-dismiss and withdraw_human_request close items
 //   - with AW_SMOKE_DATA_DIR, inbox.json holds it all
 // Exits 1 on any failed expectation, 2 on bad usage.
@@ -86,7 +90,11 @@ const inboxWhere = async (pred, what) => {
 };
 const send = (msg) => ws.send(JSON.stringify(msg));
 const itemIn = (inbox, id) => inbox.items.find((i) => i.id === id);
-const errorFrames = () => frames.filter((m) => m.type === 'error' || (m.type === `ext:${ID}` && m.error));
+const errorText = (m) => String(m.message ?? m.error?.message ?? m.error ?? '');
+const isError = (m) => m.type === 'error' || (m.type === `ext:${ID}` && m.error);
+const expectedErrors = [];
+const errorFrames = () => frames.filter((m) => isError(m) && !expectedErrors.some((re) => re.test(errorText(m))));
+const refusal = (re, what) => { expectedErrors.push(re); return next((m) => isError(m) && re.test(errorText(m)), what, { past: false }); };
 
 // /mcp as a given card. One JSON-RPC request per POST (stateless server).
 let rpc = 0;
@@ -227,6 +235,39 @@ if (expect(textId, 'a request with the false compatibility flag is recorded')) {
   expect(/archived/i.test(a.answer.deliveryError ?? ''), 'standalone text reaches host.deliver without waking a card');
   send({ type: 'inbox-dismiss', id: textId });
   await inboxWhere((x) => itemIn(x, textId)?.state === 'resolved', 'the standalone text answer dismissed');
+}
+
+// 6b. Revisions, receipts and closure notices, all on the archived card.
+const [, , restatedId, cutOffId, unansweredId] = JSON.parse(fs.readFileSync(path.join(process.env.AW_SMOKE_DATA_DIR, 'smoke-requests.json'), 'utf8'));
+if (expect(restatedId && cutOffId && unansweredId, 'the revision, receipt and notice fixtures are seeded')) {
+  const ib = await inboxWhere((x) => itemIn(x, restatedId) && itemIn(x, cutOffId) && itemIn(x, unansweredId), 'the fixtures in graph.inbox');
+  expect(itemIn(ib, restatedId).revision === 2, 'a restated request is at revision 2');
+  const stale = refusal(/changed since you opened it/, 'the stale answer refused');
+  send({ type: 'inbox-answer', id: restatedId, revision: 1, optionId: 'a' });
+  await stale;
+  await new Promise((r) => setTimeout(r, 300));
+  expect(itemIn(latest.inbox, restatedId).state === 'open', 'an answer against revision 1 is refused and the request stays open');
+  send({ type: 'inbox-answer', id: restatedId, revision: 2, optionId: 'b' });
+  const ib2 = await inboxWhere((x) => itemIn(x, restatedId)?.state === 'answered', 'the current-revision answer');
+  expect(itemIn(ib2, restatedId).answer.optionId === 'b' && itemIn(ib2, restatedId).answer.revision === 2, 'an answer against the current revision is taken');
+
+  const cut = itemIn(ib, cutOffId);
+  expect(cut.state === 'answered' && cut.answer.delivery === 'uncertain' && /stopped while this was being sent/.test(cut.answer.deliveryError ?? ''), 'an answer cut off by a restart comes back uncertain');
+  expect(ib.open >= 1 && cut.answer.attempts === 1, 'an uncertain answer needs the human and is not resent by itself');
+  const unconfirmed = refusal(/may already have reached the session/, 'the unconfirmed resend refused');
+  send({ type: 'inbox-retry', id: cutOffId });
+  await unconfirmed;
+  send({ type: 'inbox-retry', id: cutOffId, confirm: true });
+  const ib3 = await inboxWhere((x) => itemIn(x, cutOffId)?.answer?.attempts === 2, 'the confirmed resend');
+  expect(itemIn(ib3, cutOffId).answer.delivery === 'failed', 'a confirmed resend reaches host.deliver (refused by the archived card)');
+
+  send({ type: 'inbox-dismiss', id: unansweredId });
+  const ib4 = await inboxWhere((x) => ['failed', 'delivered'].includes(itemIn(x, unansweredId)?.closeNotice?.delivery), 'the closure notice recorded');
+  const n = itemIn(ib4, unansweredId).closeNotice;
+  expect(n.delivery === 'failed' && /archived/i.test(n.deliveryError ?? ''), 'dismissing an unanswered request sends its closure notice through host.deliver');
+
+  for (const id of [restatedId, cutOffId]) send({ type: 'inbox-dismiss', id });
+  await inboxWhere((x) => [restatedId, cutOffId].every((id) => itemIn(x, id)?.state === 'resolved'), 'the fixtures dismissed');
 }
 
 // 7. The agent's own view and withdrawal.
