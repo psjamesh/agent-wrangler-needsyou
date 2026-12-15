@@ -1,5 +1,6 @@
 import { writeJsonAtomic, readJsonOrQuarantine } from './atomic-json.js';
-import { newItemId, normaliseItem, validateAnswer, RESOLVED_REASONS, DELIVERIES, LIMITS, singleLine } from './item.js';
+import crypto from 'node:crypto';
+import { newItemId, normaliseItem, normaliseReceipt, validateAnswer, RESOLVED_REASONS, DELIVERIES, NOTICE_REASONS, LIMITS, singleLine } from './item.js';
 
 export const MAX_ITEMS = 500;
 export const DEFAULT_MAX_OPEN_PER_SESSION = 5;
@@ -12,6 +13,15 @@ const AGENT_UPDATE_FIELDS = UPDATE_FIELDS.filter((k) => k !== 'status');
 const STATUS_UPDATE_FIELDS = ['title', 'body', 'urgency', 'status'];
 
 const isOverride = (v) => v === true || v === false;
+const CHANNELS = ['answer', 'closeNotice'];
+const INTERRUPTED = 'Agent Wrangler stopped while this was being sent, so it may not have reached the session.';
+
+export const CHANGED = 'This request changed since you opened it: the agent updated it. Review it and answer again.';
+
+function receiptOf(item, channel) {
+  if (!CHANNELS.includes(channel)) throw new Error(`unknown delivery channel "${channel}"`);
+  return item[channel];
+}
 
 // The single source of truth for inbox items (docs/specs/01-contracts.md §3).
 // Every method is synchronous and has persisted before it returns; misuse
@@ -57,6 +67,24 @@ export class InboxStore {
     if (raw.canAsk && typeof raw.canAsk === 'object') {
       for (const [sid, v] of Object.entries(raw.canAsk)) if (isOverride(v)) this.canAsk[sid] = v;
     }
+    if (this._recoverInterrupted()) writeJsonAtomic(this.file, { version: FILE_VERSION, items: this.items, canAsk: this.canAsk });
+  }
+
+  // A send cut off by a restart: an answer may already be in the session, so
+  // the human decides; a closure notice is only news, so it is sent again.
+  _recoverInterrupted() {
+    let changed = false;
+    for (const item of this.items) {
+      if (item.answer?.delivery === 'sending') {
+        Object.assign(item.answer, { delivery: 'uncertain', deliveryError: INTERRUPTED, attemptId: null });
+        changed = true;
+      }
+      if (item.closeNotice?.delivery === 'sending') {
+        Object.assign(item.closeNotice, { delivery: 'pending', deliveryError: null, attemptId: null, retryAt: null });
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   _save() {
@@ -151,7 +179,7 @@ export class InboxStore {
     if (item.state !== 'open') throw new Error(`this item is ${item.state}, not open`);
     const own = item.source === 'status' ? STATUS_UPDATE_FIELDS : AGENT_UPDATE_FIELDS;
     for (const k of Object.keys(patch)) if (!own.includes(k)) throw new Error(`${item.source === 'agent' ? 'an agent request' : 'a status item'} has no "${k}" to update`);
-    const next = normaliseItem({ ...item, ...patch, status: patch.status ? { ...item.status, ...patch.status } : item.status, updatedAt: this.now() });
+    const next = normaliseItem({ ...item, ...patch, status: patch.status ? { ...item.status, ...patch.status } : item.status, updatedAt: this.now(), revision: item.revision + 1 });
     Object.assign(item, next);
     this._save();
     return structuredClone(item);
@@ -171,15 +199,78 @@ export class InboxStore {
     return n;
   }
 
-  answer(id, { optionId, text } = {}) {
+  // `revision`, when given, is the one the human saw: an answer to a request
+  // the agent has since changed is refused, never applied to the new text.
+  answer(id, { optionId, text, revision } = {}) {
     const item = this._find(id);
     if (item.source !== 'agent') throw new Error('only an agent request can be answered');
     if (item.state !== 'open') throw new Error(`this request is ${item.state}, not open`);
+    if (revision !== undefined && revision !== null && revision !== item.revision) throw new Error(CHANGED);
     const a = validateAnswer(item, { optionId, text });
     const t = this.now();
     item.state = 'answered';
-    item.answer = { ...a, at: t, delivery: 'pending', deliveryError: null, attempts: 0 };
+    item.answer = { ...a, at: t, revision: item.revision, ...normaliseReceipt() };
+    item.revision++;
     item.readAt ??= t;
+    item.updatedAt = t;
+    this._save();
+    return structuredClone(item);
+  }
+
+  // Starts one attempt to send an answer or a closure notice -> its attempt id,
+  // or null when there is nothing to send or an attempt is already under way.
+  // Persisted as 'sending' before the caller awaits host.deliver, so a restart
+  // in between is seen on the next load.
+  beginDelivery(id, channel = 'answer') {
+    const item = this._find(id);
+    const r = receiptOf(item, channel);
+    if (!r || r.delivery === 'sending' || r.delivery === 'delivered') return null;
+    if (channel === 'answer' && item.state !== 'answered') return null;
+    const t = this.now();
+    Object.assign(r, { delivery: 'sending', attemptId: crypto.randomBytes(6).toString('hex'), lastAttemptAt: t, retryAt: null, attempts: r.attempts + 1 });
+    this._save();
+    return r.attemptId;
+  }
+
+  // Records the outcome of attempt `attemptId`: 'delivered', 'failed',
+  // 'uncertain', or 'pending' with `retryAt` for an automatic retry. An outcome
+  // for an attempt that is no longer the latest one is dropped (-> null).
+  finishDelivery(id, channel, attemptId, { delivery, deliveryError = null, deliveryMode = null, retryAt = null } = {}) {
+    const item = this.items.find((i) => i.id === id);
+    const r = item && receiptOf(item, channel);
+    if (!r || r.delivery !== 'sending' || r.attemptId !== attemptId) return null;
+    if (!['delivered', 'failed', 'uncertain', 'pending'].includes(delivery)) throw new Error(`unknown delivery outcome "${delivery}"`);
+    const t = this.now();
+    const error = delivery === 'delivered' ? null : String(deliveryError ?? 'delivery failed').slice(0, LIMITS.deliveryError);
+    Object.assign(r, { delivery, deliveryError: error, attemptId: null });
+    if (delivery === 'pending') {
+      r.retries++;
+      r.retryAt = retryAt;
+    }
+    if (delivery === 'delivered') {
+      r.deliveredAt = t;
+      r.deliveryMode = deliveryMode;
+    }
+    if (channel === 'answer' && delivery === 'delivered' && item.state === 'answered') {
+      item.state = 'resolved';
+      item.resolvedReason = 'delivered';
+      item.revision++;
+    }
+    item.updatedAt = t;
+    this._save();
+    return structuredClone(item);
+  }
+
+  // The asking session read its answer itself (list_my_human_requests): that is
+  // the receipt, whatever became of the attempts to send it.
+  markReceived(id) {
+    const item = this._find(id);
+    if (item.state !== 'answered') return null;
+    const t = this.now();
+    Object.assign(item.answer, { delivery: 'delivered', deliveryError: null, attemptId: null, retryAt: null, deliveredAt: t, deliveryMode: 'recovered' });
+    item.state = 'resolved';
+    item.resolvedReason = 'delivered';
+    item.revision++;
     item.updatedAt = t;
     this._save();
     return structuredClone(item);
@@ -193,11 +284,14 @@ export class InboxStore {
     if (!DELIVERIES.includes(delivery)) throw new Error(`delivery must be one of ${DELIVERIES.join(', ')}`);
     const t = this.now();
     item.answer.delivery = delivery;
-    item.answer.deliveryError = delivery === 'failed' ? String(deliveryError ?? 'delivery failed').slice(0, LIMITS.deliveryError) : null;
-    if (delivery !== 'pending') item.answer.attempts++;
+    item.answer.deliveryError = ['failed', 'uncertain'].includes(delivery) ? String(deliveryError ?? 'delivery failed').slice(0, LIMITS.deliveryError) : null;
+    item.answer.attemptId = null;
+    if (delivery !== 'pending' && delivery !== 'sending') item.answer.attempts++;
     if (delivery === 'delivered') {
+      item.answer.deliveredAt = t;
       item.state = 'resolved';
       item.resolvedReason = 'delivered';
+      item.revision++;
     }
     item.updatedAt = t;
     this._save();
@@ -205,9 +299,12 @@ export class InboxStore {
   }
 
   _close(item, reason, t, note = null) {
+    const unanswered = item.source === 'agent' && !item.answer;
     item.state = 'resolved';
     item.resolvedReason = reason;
     item.resolvedNote = note;
+    item.revision++;
+    if (unanswered && NOTICE_REASONS.includes(reason)) item.closeNotice = normaliseReceipt();
     item.updatedAt = t;
   }
 

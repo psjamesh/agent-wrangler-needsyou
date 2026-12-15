@@ -4,7 +4,8 @@ export const RECENT_MS = 24 * 60 * 60_000;
 
 // The caller's own requests: open and answered ones, plus those closed in the
 // last 24 hours, so an agent that lost a delivered answer (a compaction, a
-// restart) can recover it. Read-only.
+// restart) can recover it. Returning an answer is its receipt: the item is
+// marked delivered, so the human is not asked to resend it.
 export function makeListMyHumanRequestsTool({ now = Date.now } = {}) {
   return {
     name: 'list_my_human_requests',
@@ -12,14 +13,18 @@ export function makeListMyHumanRequestsTool({ now = Date.now } = {}) {
       'List your own requests in the human\'s "Needs you" queue: the open and answered ones, plus '
       + 'any closed in the last 24 hours, as {id, kind, title, state, resolvedReason, resolvedNote, answer}. Call it '
       + 'after a restart or a compaction to recover an answer you may have missed, or to find an id '
-      + 'to withdraw. It reads only the session you are running in; there is no session parameter. '
+      + 'to withdraw. An answer listed here counts as received. It reads only the session you are running in; there is no session parameter. '
       + 'Never for status updates, summaries, or "done" notices.',
     inputSchema: () => ({}),
     async handler({ host, caller }) {
       if (caller == null) return errorResult(NO_IDENTITY);
+      const store = host.stores.inbox;
+      const mine = (i) => i.source === 'agent' && i.sessionId === caller;
+      const received = store.snapshot().filter((i) => mine(i) && i.state === 'answered').map((i) => store.markReceived(i.id));
+      if (received.length) await host.rebuild();
       const since = now() - RECENT_MS;
-      const requests = host.stores.inbox.snapshot()
-        .filter((i) => i.source === 'agent' && i.sessionId === caller && (i.state !== 'resolved' || i.updatedAt >= since))
+      const requests = store.snapshot()
+        .filter((i) => mine(i) && (i.state !== 'resolved' || i.updatedAt >= since))
         .map((i) => ({
           id: i.id,
           kind: i.kind,

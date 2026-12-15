@@ -1,4 +1,6 @@
-// Expiry and retention sweeps (docs/specs/ws5-lifecycle.md). A sweep is
+import { deliverAnswer, deliverCloseNotice } from './answer.js';
+
+// Expiry, delivery and retention sweeps (docs/specs/ws5-lifecycle.md). A sweep is
 // `{ id, everyMs, run({ host }) }`, fire-and-forget; a throw is logged by the host.
 // Quiet by design: one log line only on a tick that changed something, counts only.
 
@@ -33,6 +35,35 @@ async function resolveExpired(host) {
   if (hit.length) {
     host.log?.(`expiry resolved ${hit.length} item${hit.length === 1 ? '' : 's'}`);
     await host.rebuild();
+    await sendDue(host);
+  }
+}
+
+const due = (r, t) => r?.delivery === 'pending' && (r.retryAt ?? 0) <= t;
+
+// Sends every answer and closure notice still waiting, oldest first: never attempted (the
+// server stopped first) or due an automatic retry. One send at a time; a sweep
+// tick that finds one still running leaves it to that run.
+const running = new WeakSet();
+async function sendDue(host) {
+  const store = host.stores.inbox;
+  if (running.has(store)) return;
+  running.add(store);
+  let sent = 0;
+  try {
+    for (const item of store.snapshot().reverse()) {
+      const t = store.now();
+      if (item.state === 'answered' && due(item.answer, t)) await deliverAnswer(host, store, item.id);
+      else if (item.state === 'resolved' && due(item.closeNotice, t)) await deliverCloseNotice(host, store, item.id);
+      else continue;
+      sent++;
+    }
+  } finally {
+    running.delete(store);
+  }
+  if (sent) {
+    host.log?.(`delivery sent ${sent} waiting message${sent === 1 ? '' : 's'}`);
+    await host.rebuild();
   }
 }
 
@@ -46,6 +77,7 @@ export function makeSweeps() {
   return [
     { id: 'retention', everyMs: 60 * 60 * 1000, run: ({ host }) => removeExpiredResolved(host) },
     { id: 'expiry', everyMs: 60 * 1000, run: ({ host }) => resolveExpired(host) },
+    { id: 'delivery', everyMs: 15 * 1000, run: ({ host }) => sendDue(host) },
     {
       id: 'retention-boot',
       everyMs: BOOT_DELAY_MS,
