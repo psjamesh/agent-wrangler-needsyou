@@ -171,3 +171,34 @@ test('a toast answer carries the revision the toast showed', async () => {
   await h.click('r1', 'option:a');
   assert.deepEqual(h.sent, [{ type: 'inbox-answer', id: 'r1', revision: 4, optionId: 'a' }]);
 });
+
+test('a new revision in the same millisecond re-raises the toast, and the old one answers nothing', async () => {
+  const h = harness();
+  const r1 = req({ revision: 1, updatedAt: 7, title: 'Approve preview?', options: [{ id: 'yes', label: 'Yes' }] });
+  h.toasts.update(graph([r1]));
+  const r2 = { ...r1, revision: 2, title: 'Approve production?' };
+  h.toasts.update(graph([r2]));
+  assert.equal(h.notifications.length, 2, 'the changed request is shown again');
+  assert.equal(h.notifications[1].title, 'Approve production?');
+  await h.click('r1', 'option:yes');
+  assert.deepEqual(h.sent, [{ type: 'inbox-answer', id: 'r1', revision: 2, optionId: 'yes' }], 'only the toast now up answers');
+});
+
+test('an old toast callback answers nothing once its request moved on', async () => {
+  const sent = [];
+  const opened = [];
+  const pending = [];
+  const api = {
+    settings: () => ({ toastNotifications: true }),
+    send: (frame) => sent.push(frame),
+    ui: { notify: () => new Promise((resolve) => pending.push(resolve)), withdraw() {} },
+  };
+  const toasts = createInboxToasts(api, (id) => opened.push(id));
+  toasts.update({ inbox: { items: [] } });
+  const r1 = req({ revision: 1, updatedAt: 7, options: [{ id: 'yes', label: 'Yes' }] });
+  toasts.update(graph([r1]));
+  toasts.update(graph([{ ...r1, revision: 2, title: 'Changed' }]));
+  pending[0]('option:yes');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(sent, [], 'the replaced toast token is ignored');
+});

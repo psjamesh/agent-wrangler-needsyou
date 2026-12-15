@@ -30,6 +30,10 @@ function toastActions(item) {
   ];
 }
 
+// Which version of a request a toast shows: its revision, with updatedAt for
+// a graph from before revisions (two versions can share a millisecond).
+const versionOf = (item) => `${item.revision ?? ''}:${item.updatedAt ?? ''}`;
+
 export function createInboxToasts(api, openItem) {
   const seen = new Set();
   const active = new Map();
@@ -51,14 +55,14 @@ export function createInboxToasts(api, openItem) {
   // human sees why.
   function answer(shown, optionId) {
     const item = inboxOf(latest)?.items.find((i) => i.id === shown.id);
-    const payload = item && item.state === 'open' && item.updatedAt === shown.updatedAt
+    const payload = item && item.state === 'open' && versionOf(item) === versionOf(shown)
       ? answerPayload(item, { optionId }) : null;
     if (payload && typeof api.send === 'function') api.send(payload);
     else openItem(shown.id);
   }
 
   function show(graph, item) {
-    const token = { updatedAt: item.updatedAt };
+    const token = { version: versionOf(item) };
     active.set(item.id, token);
     try {
       Promise.resolve(api.ui.notify({
@@ -92,7 +96,7 @@ export function createInboxToasts(api, openItem) {
       }
       for (const item of inbox.items) {
         const token = active.get(item.id);
-        if (token && item.state === 'open' && token.updatedAt !== item.updatedAt) {
+        if (token && item.state === 'open' && token.version !== versionOf(item)) {
           show(graph, item);
           continue;
         }

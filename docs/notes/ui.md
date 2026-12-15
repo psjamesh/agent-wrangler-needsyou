@@ -124,7 +124,7 @@ session context and a **View request** action. Core shows at most three
 actions, so a request with one or two options also gets them as buttons, in
 `displayOptions` order, the recommended one (else the first) primary. A click
 re-reads the latest graph and sends `inbox-answer` through `answerPayload`
-only if the item is still open, its `updatedAt` matches the toast and the
+only if the item is still open, its `revision` (and `updatedAt`) match the toast and the
 option still exists; otherwise it opens the item, which shows how it closed.
 A request the agent updates while its toast is up raises the toast again with
 the new content. Toast titles are capped at 120
