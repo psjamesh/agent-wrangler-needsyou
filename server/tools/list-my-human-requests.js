@@ -1,4 +1,4 @@
-import { okResult, errorResult, NO_IDENTITY } from './result.js';
+import { okWithNotices, errorResult, NO_IDENTITY } from './result.js';
 
 export const RECENT_MS = 24 * 60 * 60_000;
 
@@ -13,7 +13,7 @@ export function makeListMyHumanRequestsTool({ now = Date.now } = {}) {
       'List your own requests in the human\'s "Needs you" queue: the open and answered ones, plus '
       + 'any closed in the last 24 hours, as {id, kind, title, state, resolvedReason, resolvedNote, answer}. Call it '
       + 'after a restart or a compaction to recover an answer you may have missed, or to find an id '
-      + 'to withdraw. An answer listed here counts as received. It reads only the session you are running in; there is no session parameter. '
+      + 'to withdraw. An answer listed here counts as received, and a request that closed without an answer is listed with its reason. It reads only the session you are running in; there is no session parameter. '
       + 'Never for status updates, summaries, or "done" notices.',
     inputSchema: () => ({}),
     async handler({ host, caller }) {
@@ -21,7 +21,8 @@ export function makeListMyHumanRequestsTool({ now = Date.now } = {}) {
       const store = host.stores.inbox;
       const mine = (i) => i.source === 'agent' && i.sessionId === caller;
       const received = store.snapshot().filter((i) => mine(i) && i.state === 'answered').map((i) => store.markReceived(i.id));
-      if (received.length) await host.rebuild();
+      const notices = store.takeCloseNotices(caller);
+      if (received.length || notices.length) await host.rebuild();
       const since = now() - RECENT_MS;
       const requests = store.snapshot()
         .filter((i) => mine(i) && (i.state !== 'resolved' || i.updatedAt >= since))
@@ -34,7 +35,7 @@ export function makeListMyHumanRequestsTool({ now = Date.now } = {}) {
           resolvedNote: i.resolvedNote,
           answer: i.answer ? { optionId: i.answer.optionId, text: i.answer.text } : null,
         }));
-      return okResult({ requests });
+      return okWithNotices({ requests }, null, notices);
     },
   };
 }

@@ -46,7 +46,8 @@ ticket keys, chat channels, colleague names, credentials. Keep examples generic
 - **`host.sessions.*` has no `waitingFor`.** Status detection runs client-side
   (`public/observer.js` → `inbox-observe`). The projection does carry `status` (null when the
   board has no node for the card), `dormant`, `snoozedUntil` and `suspendPending` (host API
-  ≥1.59): `sessionRunning` in `server/answer.js` reads them so a closure notice never wakes a card.
+  ≥1.59), but cannot prove a card is live: a stopped card with exit output projects as `idle`,
+  not dormant. So no sweep or restart path may call `host.deliver` for a closure notice.
 - **`host.deliver(sessionId, text)` resolves to `{ mode: 'live' | 'dormant' }` on success and
   `{ mode: 'error', error }` on failure**, including an archived card, which it refuses. It does
   not return `{ ok }`, and it does not throw for a refusal. It may add `outcome`: `'rejected'`
@@ -119,6 +120,9 @@ These are checked against `server/extensions/index.js` (`validateManifest`), `se
   notice (`closeNotice`) share that receipt shape. On load, `sending` answers and 0.1.18-era
   `pending` answers with no attempt recorded become `uncertain`: they may already be in the
   session. `setDelivery` remains for tests. `deliveryError` is clipped to 500 characters.
+- `takeCloseNotices(sessionId)` marks the session's undelivered closure notices `delivered`
+  (mode `recovered`) and returns those items: the three MCP tools call it on success and put
+  them in `closedWithoutAnswer`.
 - `update` takes only open items. An agent item may change `title, body, options,
   allowFreeText, blocking, urgency, expiresAt`. A status item may change
   `title, body, urgency, status`. `id`, `readAt`, `createdAt` and `dedupeKey` are kept.

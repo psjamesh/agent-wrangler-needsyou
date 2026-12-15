@@ -511,7 +511,7 @@ test('a closed request says whether its session was told, and a waiting answer s
   v.filter('closed').click();
   v.view.select(e.id);
   assert.equal(text(v.q('.ibx-d-closed-reason')), 'Closed: expired');
-  assert.equal(text(v.q('.ibx-d-notice')), 'The session was not told: No session s1.');
+  assert.equal(text(v.q('.ibx-d-notice')), 'The session will be told when it next checks its requests. Not sent: No session s1.');
   v.view.update(graphOf([{ ...e, closeNotice: { delivery: 'delivered' } }, w]));
   assert.equal(text(v.q('.ibx-d-notice')), 'The session was told.');
   v.view.select(w.id);

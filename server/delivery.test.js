@@ -8,9 +8,11 @@ import { inboxHandlers } from './handlers/index.js';
 import { makeSweeps } from './sweeps.js';
 import { lifecycleHooks } from './lifecycle.js';
 import { needsAction } from './item.js';
+import { makeInboxTools } from './tools/index.js';
 
 const handler = (type) => inboxHandlers.find((h) => h.type === type).handler;
 const sweep = (id) => makeSweeps().find((s) => s.id === id);
+const tool = (name) => makeInboxTools().find((t) => t.name === name);
 
 function setup(opts = {}) {
   const now = clock();
@@ -153,14 +155,14 @@ test('a restart mid-send leaves the answer uncertain; a retry that was waiting i
   assert.deepEqual([was.state, was.answer.delivery], ['answered', 'uncertain']);
   assert.match(was.answer.deliveryError, /stopped while this was being sent/);
   assert.equal(after.store.get(waiting.id).answer.delivery, 'pending', 'a waiting retry is kept');
-  assert.equal(after.store.get(notice.id).closeNotice.delivery, 'pending', 'a closure notice is just sent again');
+  assert.equal(after.store.get(notice.id).closeNotice.delivery, 'pending', 'a closure notice waits for the agent');
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).items.find((i) => i.id === sending.id).answer.delivery, 'uncertain', 'recovery is persisted');
 
   await sweep('delivery').run({ host: after.host });
   assert.equal(after.store.get(waiting.id).resolvedReason, 'delivered');
-  assert.equal(after.store.get(notice.id).closeNotice.delivery, 'delivered');
+  assert.equal(after.store.get(notice.id).closeNotice.delivery, 'pending', 'the sweep never sends a closure notice');
   assert.equal(after.store.get(sending.id).answer.delivery, 'uncertain');
-  assert.deepEqual(after.calls.deliver.map((c) => c.text), [answerText(after.store.get(waiting.id)), closeNoticeText(after.store.get(notice.id))]);
+  assert.deepEqual(after.calls.deliver.map((c) => c.text), [answerText(after.store.get(waiting.id))]);
 });
 
 test('a 0.1.18 answer still pending on upgrade may already be in the session, so it is not resent', async () => {
@@ -240,13 +242,16 @@ test('an archived session is not told, and the closed item says why it closed', 
   assert.equal(calls.deliver.length, 0);
 });
 
-test('a closure notice to a session that is gone waits and never reaches host.deliver', async () => {
-  const { host, store, calls, ask, removeSession } = setup();
-  const item = ask();
-  removeSession('s1');
-  await handler('inbox-dismiss')({ id: item.id }, host);
-  const notice = store.get(item.id).closeNotice;
-  assert.deepEqual([notice.delivery, notice.attempts, calls.deliver.length], ['pending', 0, 0]);
+test('a dismissal notice the session refused is not sent again by the sweep', async () => {
+  for (const result of [{ mode: 'error', error: 'No session s1.' }, { mode: 'error', outcome: 'rejected' }]) {
+    const { host, store, calls, ask, now } = setup({ deliver: () => result });
+    const item = ask();
+    await handler('inbox-dismiss')({ id: item.id }, host);
+    now.tick(60 * 60_000);
+    await sweep('delivery').run({ host });
+    const notice = store.get(item.id).closeNotice;
+    assert.deepEqual([notice.delivery, notice.attempts, calls.deliver.length], ['failed', 1, 1]);
+  }
 });
 
 test('every path that sends to one session waits its turn: never two sends at once', async () => {
@@ -310,28 +315,54 @@ test('a host.deliver that throws may have pasted already: uncertain, not failed'
   await assert.rejects(handler('inbox-retry')({ id: item.id }, host), /may already have reached the session/);
 });
 
-test('a closure notice waits for a dormant, snoozed, suspending or unseen session, and goes once it runs', async () => {
-  for (const [why, state] of [
-    ['dormant', { dormant: true }],
-    ['snoozed', { snoozedUntil: 1_000_000 + 60_000 }],
-    ['suspending', { suspendPending: true }],
-    ['not on the board', { status: null }],
-  ]) {
-    const { host, store, calls, ask, setSession, now } = setup();
-    setSession({ sessionId: 's1', ...state });
-    const item = ask({ expiresAt: now() + 1 });
-    now.tick(2);
-    await sweep('expiry').run({ host });
-    await sweep('delivery').run({ host });
-    const held = store.get(item.id).closeNotice;
-    assert.deepEqual([held.delivery, held.attempts, calls.deliver.length], ['pending', 0, 0], why);
-    assert.match(held.deliveryError, /not running; it will be told when it runs again/, why);
-    await handler('inbox-dismiss')({ id: ask().id }, host);
-    assert.equal(calls.deliver.length, 0, `${why}: a dismissal waits too`);
+// A stopped card that captured exit output projects as status 'idle' and not
+// dormant (host-api/project.js), so the projection cannot prove it is live:
+// host.deliver to it would resume it and launch a billed agent.
+const STOPPED = { sessionId: 's1', status: 'idle', dormant: false, snoozedUntil: null, suspendPending: false };
 
-    setSession({ sessionId: 's1', dormant: false, snoozedUntil: null, suspendPending: false, status: 'idle' });
-    await sweep('delivery').run({ host });
-    assert.equal(store.get(item.id).closeNotice.delivery, 'delivered', why);
-    assert.equal(calls.deliver.length, 2, why);
-  }
+test('an expiry notice never reaches host.deliver, even across a restart, and goes with the agent\'s next tool call', async () => {
+  const file = tempStoreFile();
+  const first = setup({ file, sessions: [STOPPED] });
+  const item = first.ask({ title: 'Deploy to prod?', expiresAt: first.now() + 1 });
+  first.now.tick(2);
+  await sweep('expiry').run({ host: first.host });
+  await sweep('delivery').run({ host: first.host });
+  assert.equal(first.store.get(item.id).resolvedReason, 'expired');
+
+  first.now.tick(60 * 60_000);
+  const after = fakeHost({ file, now: first.now, sessions: [STOPPED] });
+  await sweep('expiry').run({ host: after.host });
+  await sweep('delivery').run({ host: after.host });
+  assert.deepEqual([first.calls.deliver.length, after.calls.deliver.length], [0, 0]);
+  const waiting = after.store.get(item.id).closeNotice;
+  assert.deepEqual([waiting.delivery, waiting.attempts], ['pending', 0]);
+
+  const out = await tool('list_my_human_requests').handler({ host: after.host, caller: 's1' }, {});
+  assert.deepEqual(out.structuredContent.closedWithoutAnswer, [{ id: item.id, title: 'Deploy to prod?', resolvedReason: 'expired' }]);
+  assert.ok(out.content[0].text.includes(closeNoticeText(after.store.get(item.id))));
+  const told = after.store.get(item.id).closeNotice;
+  assert.deepEqual([told.delivery, told.deliveryMode], ['delivered', 'recovered']);
+  const again = await tool('list_my_human_requests').handler({ host: after.host, caller: 's1' }, {});
+  assert.equal('closedWithoutAnswer' in again.structuredContent, false, 'told once');
+  assert.equal(after.calls.deliver.length, 0);
+});
+
+test('every Needs you tool hands over waiting closure notices, only the caller\'s own', async () => {
+  const { host, store, ask, now } = setup({ sessions: [STOPPED, { sessionId: 's2' }] });
+  const asks = () => ({ kind: 'decision', title: 'Next?', options: [{ label: 'A' }, { label: 'B' }] });
+  const theirs = store.create({ source: 'agent', kind: 'decision', sessionId: 's2', title: 'Theirs', expiresAt: now() + 1 });
+  const expired = ask({ expiresAt: now() + 1 });
+  now.tick(2);
+  await sweep('expiry').run({ host });
+  const asked = await tool('request_human_input').handler({ host, caller: 's1' }, asks());
+  assert.deepEqual(asked.structuredContent.closedWithoutAnswer.map((n) => n.id), [expired.id]);
+  assert.equal(asked.structuredContent.id.length > 0, true);
+
+  const failed = ask();
+  store.resolve(failed.id, 'dismissed');
+  store.finishDelivery(failed.id, 'closeNotice', store.beginDelivery(failed.id, 'closeNotice'), { delivery: 'failed', deliveryError: 'nope' });
+  const out = await tool('withdraw_human_request').handler({ host, caller: 's1' }, { id: asked.structuredContent.id, reason: 'not needed' });
+  assert.deepEqual(out.structuredContent.closedWithoutAnswer.map((n) => n.id), [failed.id]);
+  assert.equal(store.get(asked.structuredContent.id).closeNotice, null, 'a withdrawal is the agent\'s own act');
+  assert.equal(store.get(theirs.id).closeNotice.delivery, 'pending');
 });

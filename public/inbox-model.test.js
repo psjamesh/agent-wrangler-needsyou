@@ -250,12 +250,12 @@ test('a closed request says whether its session was told', () => {
   const closed = (closeNotice) => item({ state: 'resolved', resolvedReason: 'expired', closeNotice });
   assert.equal(closeNoticeLabel(closed(null)), '');
   assert.equal(closeNoticeLabel(item({ state: 'open' })), '');
-  assert.equal(closeNoticeLabel(closed({ delivery: 'delivered' })), 'The session was told.');
-  assert.equal(closeNoticeLabel(closed({ delivery: 'failed', deliveryError: 'No session s1.' })), 'The session was not told: No session s1.');
-  assert.equal(closeNoticeLabel(closed({ delivery: 'uncertain', deliveryError: 'x' })), 'The session may not have been told: x');
-  assert.equal(closeNoticeLabel(closed({ delivery: 'pending', retryAt: 5 })), 'The session will be told when it is ready.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'delivered', deliveryMode: 'live' })), 'The session was told.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'delivered', deliveryMode: 'recovered' })), 'The session was told when it next checked its requests.');
   assert.equal(closeNoticeLabel(closed({ delivery: 'sending' })), 'Telling the session…');
-  assert.equal(closeNoticeLabel(closed({ delivery: 'pending', deliveryError: 'The session is not running; it will be told when it runs again.' })), 'The session will be told when it runs again.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'pending' })), 'The session will be told when it next checks its requests.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'failed', deliveryError: 'No session s1.' })), 'The session will be told when it next checks its requests. Not sent: No session s1.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'uncertain', deliveryError: 'x' })), 'The session will be told when it next checks its requests. Not sent: x');
 });
 
 test('answer and Done frames carry the revision the human saw', () => {

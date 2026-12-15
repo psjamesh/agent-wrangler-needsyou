@@ -241,16 +241,18 @@ export class InboxStore {
     return r.attemptId;
   }
 
-  // A send that is waiting on something outside it (a closure notice waiting
-  // for its session to run): says why, without counting an attempt.
-  holdDelivery(id, channel, reason) {
-    const item = this._find(id);
-    const r = receiptOf(item, channel);
-    const why = String(reason).slice(0, LIMITS.deliveryError);
-    if (!r || r.delivery !== 'pending' || r.deliveryError === why) return structuredClone(item);
-    r.deliveryError = why;
-    this._save();
-    return structuredClone(item);
+  // Hands the session every closure notice it has not had, as its own tool
+  // call's result: that is the receipt. -> the items, resolved and noticed.
+  takeCloseNotices(sessionId) {
+    const t = this.now();
+    const hit = this.items.filter((i) => i.sessionId === sessionId && i.state === 'resolved'
+      && i.closeNotice && ['pending', 'failed', 'uncertain'].includes(i.closeNotice.delivery));
+    for (const item of hit) {
+      Object.assign(item.closeNotice, { delivery: 'delivered', deliveryError: null, retryAt: null, deliveredAt: t, deliveryMode: 'recovered' });
+      item.updatedAt = t;
+    }
+    if (hit.length) this._save();
+    return hit.map((i) => structuredClone(i));
   }
 
   // Records the outcome of attempt `attemptId`: 'delivered', 'failed',

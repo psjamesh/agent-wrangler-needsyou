@@ -123,8 +123,9 @@ opened it", so it never applies to a question you did not see.
 
 When a request closes without your answer, because it expired or you
 dismissed it, the agent is told it closed and that nothing was approved. The
-closed item shows why it closed and whether the session was told. A session
-that is not running is told when it next runs; the notice never wakes it.
+closed item shows why it closed and whether the session was told. A dismissal
+tells the session at once, as an answer would. An expiry never wakes a
+session: the agent is told with its next Needs you tool call.
 
 Use the buttons at the top of the list to choose what it shows:
 

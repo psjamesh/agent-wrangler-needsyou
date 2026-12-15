@@ -81,14 +81,19 @@ The non-obvious decisions behind `server/tools/`, `server/answer.js`,
   message (contracts §6), with its own receipt on `closeNotice`. A blocking
   agent would otherwise wait for an answer that never comes. A withdrawal is
   the agent's own act and an archived card refuses delivery, so neither gets
-  one; the closed item still says why it closed. A notice cut off by a restart
-  is simply sent again: a duplicate notice does no harm.
-- **A closure notice never wakes a card.** Waking a dormant card launches a
-  billed agent, which is right for the human's answer but not for news. A
-  notice waits, `pending` with a reason, until `host.sessions.get` shows the
-  session running (`status` set, not `dormant`, `suspendPending` or snoozed),
-  then the `delivery` sweep sends it. The queen ruled this on 2026-12-15; a
-  dismissal is held the same way for simplicity.
+  one; the closed item still says why it closed.
+- **Nothing automatic sends a closure notice.** `host.deliver` to a stopped or
+  dormant card resumes it and launches a billed agent, and the session
+  projection cannot prove a card is live: a stopped card that captured exit
+  output projects as `status: 'idle'`, not `dormant`. The host has no
+  send-without-waking primitive. So only the human's dismissal sends a notice
+  through `host.deliver`, once, as an answer would (the human acted). An
+  expiry, a notice cut off by a restart and one the dismissal could not deliver
+  wait for the agent's next successful Needs you tool call, whose result
+  carries them (`takeCloseNotices`, `closedWithoutAnswer`). The cost: an agent
+  that never calls a Needs you tool again never hears of an expiry, so a
+  blocking agent should still list its requests when it resumes. The queen
+  ruled on 2026-12-15 that automatic notices must never wake a card.
 - **One send at a time per session.** Answers, retries, the sweep and closure
   notices go through one queue per session (`enqueue` in `server/answer.js`):
   two concurrent pastes into one terminal can fuse into one prompt. A queued

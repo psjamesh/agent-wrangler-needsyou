@@ -1,4 +1,4 @@
-import { deliverAnswer, deliverCloseNotice, isDue } from './answer.js';
+import { deliverAnswer, isDue } from './answer.js';
 
 // Expiry, delivery and retention sweeps (docs/specs/ws5-lifecycle.md). A sweep is
 // `{ id, everyMs, run({ host }) }`, fire-and-forget; a throw is logged by the host.
@@ -35,13 +35,13 @@ async function resolveExpired(host) {
   if (hit.length) {
     host.log?.(`expiry resolved ${hit.length} item${hit.length === 1 ? '' : 's'}`);
     await host.rebuild();
-    await sendDue(host);
   }
 }
 
-// Sends every answer and closure notice still waiting, oldest first (a notice
-// only once its session is running): never attempted (the
-// server stopped first) or due an automatic retry. One send at a time; a sweep
+// Sends every answer still waiting, oldest first: never attempted (the
+// server stopped first) or due an automatic retry. Closure notices are never
+// sent from here: a sweep is not the human acting, and sending could wake a
+// card. They wait for the agent's next tool call. One send at a time; a sweep
 // tick that finds one still running leaves it to that run.
 const running = new WeakSet();
 async function sendDue(host) {
@@ -57,9 +57,8 @@ async function sendDue(host) {
       const t = store.now();
       let after;
       if (item?.state === 'answered' && isDue(item.answer, t)) after = await deliverAnswer(host, store, id);
-      else if (item?.state === 'resolved' && isDue(item.closeNotice, t)) after = await deliverCloseNotice(host, store, id);
       else continue;
-      if (after?.updatedAt !== item.updatedAt || JSON.stringify(after?.closeNotice) !== JSON.stringify(item.closeNotice)) sent++;
+      if (after?.updatedAt !== item.updatedAt) sent++;
     }
   } finally {
     running.delete(store);

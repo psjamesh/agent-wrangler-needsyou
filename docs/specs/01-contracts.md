@@ -148,6 +148,8 @@ class InboxStore {
   finishDelivery(id, channel, attemptId, { delivery, deliveryError?, deliveryMode?, retryAt? }): Item | null
                                                          // null for a stale attempt; answer delivered -> resolved('delivered')
   markReceived(id): Item | null                          // answered -> resolved('delivered'), mode 'recovered'
+  takeCloseNotices(sessionId): Item[]                    // pending/failed/uncertain notices -> delivered,
+                                                         //   mode 'recovered'; returns those items
   setDelivery(id, { delivery, deliveryError? }): Item    // direct set, kept for tests; success -> resolved('delivered')
   resolve(id, reason, { note }?): Item | null            // idempotent; null if already resolved; note → resolvedNote
   resolveWhere(pred, reason): Item[]
@@ -223,7 +225,7 @@ entries, strings ≤500 chars.
 ## 6. Answer delivery (`server/answer.js`, WS-2)
 
 `deliverAnswer(host, store, id, { ready? }) -> Promise<Item>` queues the send behind any other
-send to the same session (answers, retries, the sweep and closure notices share one queue per
+send to the same session (answers, retries, the sweep and a dismissal's notice share one queue per
 session, so two pastes never overlap). When its turn comes it re-reads the item and sends only if
 `ready(item)` still holds, then starts an attempt (`beginDelivery`, persisted as `sending`), calls
 `host.deliver(item.sessionId, text)` and records the outcome (`finishDelivery`). It never throws
@@ -239,8 +241,8 @@ for a delivery failure. `host.deliver` resolves:
 | `{ mode: 'error', error }`, anything else | `failed` | the human retries (at most 5 attempts that were not automatic retries) |
 
 An outcome for an attempt that is no longer the latest is dropped. The `delivery` sweep (every
-15 s) sends, oldest first, every answer and closure notice that is `pending` and due: one never
-attempted because the server stopped first, or one waiting for an automatic retry.
+15 s) sends, oldest first, every answer that is `pending` and due: one never attempted because
+the server stopped first, or one waiting for an automatic retry. It never sends a closure notice.
 `list_my_human_requests` returning an answered request marks it `delivered` with mode
 `recovered`: the agent has read it.
 
@@ -252,21 +254,26 @@ Choice: <option label> (<option id>)        ← omitted when no option
 Note: <free text>                           ← omitted when empty
 ```
 
-`deliverCloseNotice(host, store, id)` sends the closure notice of an agent request closed
-without an answer as `expired` (the expiry sweep) or `dismissed` (the human), with the same
-receipt rules. A notice is news, not the human's answer, so it is only sent to a running
-session: one that is dormant, suspending, snoozed, archived or not on the board keeps it
-`pending` with a reason (`holdDelivery`, no attempt counted), and the `delivery` sweep sends it
-once the session runs again. A withdrawal is the agent's own act and an archived card refuses delivery, so
-neither gets one. Closure text:
+An agent request closed without an answer as `expired` (the expiry sweep) or `dismissed` (the
+human) gets a closure notice (`closeNotice`, a receipt). The host cannot send without waking:
+`host.deliver` to a stopped or dormant card resumes it and launches a billed agent, and the session
+projection cannot prove a card is live. So only the human's own act sends one through
+`host.deliver`: `inbox-dismiss` calls `deliverCloseNotice(host, store, id)` once, like an answer.
+Its outcome is recorded with the same receipt rules, except that a `rejected` send is `failed`, not
+retried. Every other notice (an expiry, one cut off by a restart, one the dismissal could not
+deliver) is handed to the agent with its next successful call to `request_human_input`,
+`list_my_human_requests` or `withdraw_human_request`: `store.takeCloseNotices(sessionId)` marks
+each `delivered` with mode `recovered`, and the result adds `closedWithoutAnswer: [{ id, title,
+resolvedReason }]` (left out when empty) with the closure text in its lead. A withdrawal is the
+agent's own act and an archived card refuses delivery, so neither gets one. Closure text:
 
 ```
 [Needs you] Your request "<title>" (<item id>) closed without an answer: <it expired | the human dismissed it>.
 No choice or approval was given. If you still need it, ask again with request_human_input; otherwise carry on without it.
 ```
 
-Delivering an answer to a dormant card wakes it, which launches the agent. A closure notice never
-does.
+Delivering an answer, or a dismissal's notice, to a dormant card wakes it, which launches the
+agent. Nothing automatic (a sweep, a restart) ever sends a closure notice.
 
 We deliberately do not use mail. Extension mail is sent as `ext:needsyou` and framed as an untrusted
 peer message inviting a `send_message` reply to an address that isn't a session.

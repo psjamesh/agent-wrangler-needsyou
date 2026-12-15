@@ -61,28 +61,12 @@ function enqueue(store, sessionId, job) {
   return run;
 }
 
-// A closure notice is news, not the human's answer: it never wakes a dormant,
-// suspending or snoozed card, which would launch a billed agent. It waits for
-// the session to be running.
-export const HELD = 'The session is not running; it will be told when it runs again.';
-export function sessionRunning(host, sessionId, now) {
-  let s;
-  try {
-    s = host.sessions.get(sessionId);
-  } catch {
-    return false;
-  }
-  return Boolean(s && !s.archived && s.status != null && s.dormant === false && !s.suspendPending
-    && !(Number.isFinite(s.snoozedUntil) && s.snoozedUntil > now));
-}
-
 function attempt(host, store, id, channel, text, ready) {
   const queued = store.get(id);
   if (!queued) throw new Error('unknown inbox item');
   return enqueue(store, queued.sessionId, async () => {
     const item = store.get(id);
     if (!item || !ready(item)) return item;
-    if (channel === 'closeNotice' && !sessionRunning(host, item.sessionId, store.now())) return store.holdDelivery(id, channel, HELD);
     const attemptId = store.beginDelivery(id, channel);
     if (!attemptId) return store.get(id);
     let result;
@@ -95,7 +79,10 @@ function attempt(host, store, id, channel, text, ready) {
     const outcome = classifyDelivery(result);
     if (outcome.delivery === 'retry') {
       const { retries } = store.get(id)[channel];
-      Object.assign(outcome, retries < MAX_AUTO_RETRIES
+      // A closure notice is never retried by the sweep: that could wake a card
+      // that stopped meanwhile. It waits for the agent's next tool call.
+      if (channel === 'closeNotice') Object.assign(outcome, { delivery: 'failed' });
+      else Object.assign(outcome, retries < MAX_AUTO_RETRIES
         ? { delivery: 'pending', retryAt: store.now() + retryDelay(retries) }
         : { delivery: 'failed' });
     }
@@ -119,10 +106,13 @@ export async function deliverAnswer(host, store, id, { ready } = {}) {
   return attempt(host, store, id, 'answer', answerText(item), (i) => i.state === 'answered' && check(i));
 }
 
-// Tells the asking session that its request closed without an answer, once
-// it is running.
+// Tells the asking session at once that the human dismissed its request. Only
+// the human's own act sends one this way, as only it may wake a dormant card
+// (like an answer). Every other closure notice, and one this could not
+// deliver, reaches the agent with its next Needs you tool call
+// (`takeCloseNotices`): Agent Wrangler has no way to send without waking.
 export async function deliverCloseNotice(host, store, id) {
   const item = store.get(id);
   if (!item?.closeNotice) return item;
-  return attempt(host, store, id, 'closeNotice', closeNoticeText(item), (i) => i.state === 'resolved' && isDue(i.closeNotice, store.now()));
+  return attempt(host, store, id, 'closeNotice', closeNoticeText(item), (i) => i.state === 'resolved' && i.closeNotice.delivery === 'pending' && i.closeNotice.attempts === 0);
 }

@@ -224,11 +224,10 @@ export function sendingLabel(item) {
 export function closeNoticeLabel(item) {
   const n = item?.state === 'resolved' ? item.closeNotice : null;
   if (!n) return '';
-  if (n.delivery === 'delivered') return 'The session was told.';
-  if (n.delivery === 'failed') return `The session was not told${n.deliveryError ? `: ${n.deliveryError}` : '.'}`;
-  if (n.delivery === 'uncertain') return `The session may not have been told${n.deliveryError ? `: ${n.deliveryError}` : '.'}`;
-  if (n.retryAt) return 'The session will be told when it is ready.';
-  return n.deliveryError ? 'The session will be told when it runs again.' : 'Telling the session…';
+  if (n.delivery === 'delivered') return n.deliveryMode === 'recovered' ? 'The session was told when it next checked its requests.' : 'The session was told.';
+  if (n.delivery === 'sending') return 'Telling the session…';
+  const why = n.deliveryError ? ` Not sent: ${n.deliveryError}` : '';
+  return `The session will be told when it next checks its requests.${why}`;
 }
 
 export function shortId(id) {

@@ -18,8 +18,8 @@
 //     fails the same way and counts the attempt
 //   - an answer against an earlier revision is refused and the request stays
 //     open; an answer cut off by a restart comes back uncertain and is resent
-//     only with confirm; dismissing an unanswered request records its closure
-//     notice, held because the archived card is not running
+//     only with confirm; dismissing an unanswered request sends its closure
+//     notice through host.deliver (refused by the archived card)
 //   - inbox-dismiss and withdraw_human_request close items
 //   - with AW_SMOKE_DATA_DIR, inbox.json holds it all
 // Exits 1 on any failed expectation, 2 on bad usage.
@@ -262,9 +262,9 @@ if (expect(restatedId && cutOffId && unansweredId, 'the revision, receipt and no
   expect(itemIn(ib3, cutOffId).answer.delivery === 'failed', 'a confirmed resend reaches host.deliver (refused by the archived card)');
 
   send({ type: 'inbox-dismiss', id: unansweredId });
-  const ib4 = await inboxWhere((x) => itemIn(x, unansweredId)?.closeNotice?.deliveryError, 'the closure notice recorded');
+  const ib4 = await inboxWhere((x) => ['failed', 'delivered'].includes(itemIn(x, unansweredId)?.closeNotice?.delivery), 'the closure notice recorded');
   const n = itemIn(ib4, unansweredId).closeNotice;
-  expect(n.delivery === 'pending' && n.attempts === 0 && /not running/.test(n.deliveryError), 'a closure notice for a card that is not running waits instead of waking it');
+  expect(n.delivery === 'failed' && /archived/i.test(n.deliveryError ?? ''), 'dismissing an unanswered request sends its closure notice through host.deliver');
 
   for (const id of [restatedId, cutOffId]) send({ type: 'inbox-dismiss', id });
   await inboxWhere((x) => [restatedId, cutOffId].every((id) => itemIn(x, id)?.state === 'resolved'), 'the fixtures dismissed');

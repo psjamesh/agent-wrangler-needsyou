@@ -17,7 +17,7 @@ test('sweep entries have the shape the host validates', () => {
   assert.equal(new Set(inboxSweeps.map((s) => s.id)).size, inboxSweeps.length);
 });
 
-test('expiry resolves due open agent items, tells their session, and rebuilds once for each', async () => {
+test('expiry resolves due open agent items and rebuilds once, but never sends to their session', async () => {
   const now = clock(1_000_000);
   const h = fakeHost({ now, sessions: [{ sessionId: 's1' }] });
   const logs = withLog(h);
@@ -33,16 +33,14 @@ test('expiry resolves due open agent items, tells their session, and rebuilds on
   assert.equal(h.store.get(due.id).resolvedReason, 'expired');
   assert.equal(h.store.get(later.id).state, 'open');
   assert.equal(h.store.get(never.id).state, 'open');
-  assert.equal(h.store.get(due.id).closeNotice.delivery, 'delivered');
-  assert.deepEqual(h.calls.deliver.map((c) => c.sessionId), ['s1']);
-  assert.match(h.calls.deliver[0].text, /^\[Needs you\] Your request ".*" \(ibx_\w+\) closed without an answer: it expired\.\nNo choice or approval was given\./);
-  assert.equal(h.calls.rebuild, 2);
-  assert.equal(logs.length, 2);
+  assert.equal(h.store.get(due.id).closeNotice.delivery, 'pending');
+  assert.equal(h.calls.rebuild, 1);
+  assert.equal(logs.length, 1);
   assert.doesNotMatch(logs.join('\n'), /Q/);
   await sweep('expiry').run({ host: h.host });
   await sweep('delivery').run({ host: h.host });
-  assert.equal(h.calls.rebuild, 2);
-  assert.equal(h.calls.deliver.length, 1);
+  assert.equal(h.calls.rebuild, 1);
+  assert.equal(h.calls.deliver.length, 0);
 });
 
 test('expiry leaves an answered item alone', async () => {

@@ -16,12 +16,12 @@ The non-obvious decisions behind `server/lifecycle.js` and `server/sweeps.js`.
 ## Sweeps
 
 - `expiry` (every minute) closes open agent requests past `expiresAt` as
-  `expired`, then sends their closure notices.
-- `delivery` (every 15 s) sends, oldest first, answers and closure notices
-  that are `pending` and due: never attempted because the server stopped
-  first, or waiting for an automatic retry. A tick that finds the previous one
-  still sending leaves the work to it. An answer wakes a dormant card; a
-  closure notice waits until its session is running.
+  `expired`. It sends nothing: their closure notices wait for the agent's
+  next Needs you tool call.
+- `delivery` (every 15 s) sends, oldest first, answers that are `pending` and
+  due: never attempted because the server stopped first, or waiting for an
+  automatic retry. A tick that finds the previous one still sending leaves the
+  work to it. An answer wakes a dormant card. It never sends a closure notice.
 - `retention` (hourly) removes resolved items older than **Keep resolved
   items** days (default 7).
 - `retention-boot` runs retention once, 30 s after activation. Sweeps only have

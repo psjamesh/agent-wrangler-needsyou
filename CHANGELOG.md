@@ -17,8 +17,10 @@
   **Send again** instead of being counted as delivered.
 - **Closure notices.** When an unanswered request expires or you dismiss it,
   the asking session gets a `[Needs you] … closed without an answer` message,
-  and the closed item shows whether it was told. A session that is not running
-  is told when it next runs: a notice never wakes it.
+  and the closed item shows whether it was told. A dismissal sends it at once;
+  an expiry, or a notice that could not be sent, comes with the agent's next
+  Needs you tool call (`closedWithoutAnswer` in the result), so nothing
+  automatic ever wakes a session.
 
 ### Fixed
 

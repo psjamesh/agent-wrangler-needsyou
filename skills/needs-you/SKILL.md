@@ -125,7 +125,10 @@ default option or approval from it; explicit text can approve, decline or
 propose another approach.
 
 If a request closes without an answer, because it expired or the human
-dismissed it, you get a message like this instead:
+dismissed it, you are told so. A dismissal arrives as a message like this; an
+expiry, or a notice that could not be sent, comes with the result of your next
+`request_human_input`, `list_my_human_requests` or `withdraw_human_request`
+call, as the same text plus a `closedWithoutAnswer` list:
 
 ```
 [Needs you] Your request "Spawn the WS-1 worker now?" (ibx_3f9a1c2b7d4e) closed without an answer: the human dismissed it.
