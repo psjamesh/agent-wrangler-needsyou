@@ -51,10 +51,13 @@ async function sendDue(host) {
   running.add(store);
   let sent = 0;
   try {
-    for (const item of store.snapshot().reverse()) {
+    for (const { id } of store.snapshot().reverse()) {
+      // Re-read: an earlier send in this tick may have taken long enough for
+      // this item to be received, dismissed, archived or removed meanwhile.
+      const item = store.get(id);
       const t = store.now();
-      if (item.state === 'answered' && due(item.answer, t)) await deliverAnswer(host, store, item.id);
-      else if (item.state === 'resolved' && due(item.closeNotice, t)) await deliverCloseNotice(host, store, item.id);
+      if (item?.state === 'answered' && due(item.answer, t)) await deliverAnswer(host, store, id);
+      else if (item?.state === 'resolved' && due(item.closeNotice, t)) await deliverCloseNotice(host, store, id);
       else continue;
       sent++;
     }

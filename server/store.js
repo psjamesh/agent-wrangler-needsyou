@@ -15,6 +15,7 @@ const STATUS_UPDATE_FIELDS = ['title', 'body', 'urgency', 'status'];
 const isOverride = (v) => v === true || v === false;
 const CHANNELS = ['answer', 'closeNotice'];
 const INTERRUPTED = 'Agent Wrangler stopped while this was being sent, so it may not have reached the session.';
+const LEGACY_PENDING = 'Sent by an earlier version of Needs you, which did not record whether it arrived; it may already have reached the session.';
 
 export const CHANGED = 'This request changed since you opened it: the agent updated it. Review it and answer again.';
 
@@ -71,12 +72,18 @@ export class InboxStore {
   }
 
   // A send cut off by a restart: an answer may already be in the session, so
-  // the human decides; a closure notice is only news, so it is sent again.
+  // the human decides; a closure notice is only news, so it is sent again. An
+  // answered item still 'pending' with no attempt recorded was saved by 0.1.18
+  // or earlier, which set 'pending' and sent at once, so it is treated the same.
   _recoverInterrupted() {
     let changed = false;
     for (const item of this.items) {
-      if (item.answer?.delivery === 'sending') {
-        Object.assign(item.answer, { delivery: 'uncertain', deliveryError: INTERRUPTED, attemptId: null });
+      const a = item.answer;
+      if (a?.delivery === 'sending') {
+        Object.assign(a, { delivery: 'uncertain', deliveryError: INTERRUPTED, attemptId: null });
+        changed = true;
+      } else if (item.state === 'answered' && a?.delivery === 'pending' && a.lastAttemptAt === null && a.retryAt === null) {
+        Object.assign(a, { delivery: 'uncertain', deliveryError: LEGACY_PENDING });
         changed = true;
       }
       if (item.closeNotice?.delivery === 'sending') {

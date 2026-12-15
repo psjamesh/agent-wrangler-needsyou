@@ -134,30 +134,76 @@ test('an outcome for an attempt that is no longer the latest is dropped', async 
   assert.equal(store.get(item.id).resolvedReason, 'delivered');
 });
 
-test('a restart mid-send leaves the answer uncertain; an answer never sent is sent by the sweep', async () => {
+test('a restart mid-send leaves the answer uncertain; a retry that was waiting is sent by the sweep', async () => {
   const file = tempStoreFile();
   const first = setup({ file });
   const sending = first.ask();
   first.store.answer(sending.id, { optionId: 'a' });
   first.store.beginDelivery(sending.id);
-  const unsent = first.ask();
-  first.store.answer(unsent.id, { optionId: 'b' });
+  const waiting = first.ask();
+  first.store.answer(waiting.id, { optionId: 'b' });
+  first.store.finishDelivery(waiting.id, 'answer', first.store.beginDelivery(waiting.id), { delivery: 'pending', deliveryError: 'compacting', retryAt: first.now() + 1 });
   const notice = first.ask();
   first.store.resolve(notice.id, 'dismissed');
   first.store.beginDelivery(notice.id, 'closeNotice');
 
-  const after = fakeHost({ file, sessions: [{ sessionId: 's1' }] });
+  first.now.tick(10);
+  const after = fakeHost({ file, now: first.now, sessions: [{ sessionId: 's1' }] });
   const was = after.store.get(sending.id);
   assert.deepEqual([was.state, was.answer.delivery], ['answered', 'uncertain']);
   assert.match(was.answer.deliveryError, /stopped while this was being sent/);
+  assert.equal(after.store.get(waiting.id).answer.delivery, 'pending', 'a waiting retry is kept');
   assert.equal(after.store.get(notice.id).closeNotice.delivery, 'pending', 'a closure notice is just sent again');
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).items.find((i) => i.id === sending.id).answer.delivery, 'uncertain', 'recovery is persisted');
 
   await sweep('delivery').run({ host: after.host });
-  assert.equal(after.store.get(unsent.id).resolvedReason, 'delivered');
+  assert.equal(after.store.get(waiting.id).resolvedReason, 'delivered');
   assert.equal(after.store.get(notice.id).closeNotice.delivery, 'delivered');
   assert.equal(after.store.get(sending.id).answer.delivery, 'uncertain');
-  assert.deepEqual(after.calls.deliver.map((c) => c.text), [answerText(after.store.get(unsent.id)), closeNoticeText(after.store.get(notice.id))]);
+  assert.deepEqual(after.calls.deliver.map((c) => c.text), [answerText(after.store.get(waiting.id)), closeNoticeText(after.store.get(notice.id))]);
+});
+
+test('a 0.1.18 answer still pending on upgrade may already be in the session, so it is not resent', async () => {
+  const file = tempStoreFile();
+  const first = setup({ file });
+  const item = first.ask();
+  first.store.answer(item.id, { optionId: 'a' });
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const saved = data.items.find((i) => i.id === item.id);
+  delete saved.revision;
+  saved.answer = { optionId: 'a', text: null, at: saved.answer.at, delivery: 'pending', deliveryError: null, attempts: 0 };
+  fs.writeFileSync(file, JSON.stringify(data));
+
+  const after = fakeHost({ file, sessions: [{ sessionId: 's1' }] });
+  const loaded = after.store.get(item.id);
+  assert.deepEqual([loaded.state, loaded.revision, loaded.answer.delivery], ['answered', 1, 'uncertain']);
+  assert.match(loaded.answer.deliveryError, /earlier version/);
+  await sweep('delivery').run({ host: after.host });
+  assert.equal(after.calls.deliver.length, 0);
+});
+
+test('the delivery sweep skips an item that changed while an earlier send was under way', async () => {
+  let f;
+  const now = clock();
+  f = fakeHost({
+    sessions: [{ sessionId: 's1' }],
+    now,
+    idGen: seq(),
+    deliver: (sid, text) => {
+      if (text.includes(firstId)) f.store.markReceived(secondId);
+      return { mode: 'live' };
+    },
+  });
+  const ask = () => f.store.create({ source: 'agent', kind: 'question', sessionId: 's1', title: 'Q' });
+  const firstId = ask().id;
+  const secondId = ask().id;
+  for (const id of [firstId, secondId]) {
+    f.store.answer(id, { text: 'go' });
+    f.store.finishDelivery(id, 'answer', f.store.beginDelivery(id), { delivery: 'pending', deliveryError: 'compacting', retryAt: now() });
+  }
+  await sweep('delivery').run({ host: f.host });
+  assert.equal(f.calls.deliver.length, 1);
+  assert.equal(f.store.get(secondId).answer.deliveryMode, 'recovered');
 });
 
 test('dismissing an unanswered agent request tells its session; nothing else does', async () => {
