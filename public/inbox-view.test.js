@@ -1792,3 +1792,163 @@ test('one-click answers carry the revision now shown, never the one before a cha
   assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: r1.id, revision: 2, optionId: 'a', text: 'after the freeze' });
   assert.equal(v.q('.ibx-changed'), null);
 });
+
+// ── a request with questions ──────────────────────────────────────────────
+const twoQuestions = (over = {}) => item({
+  title: 'Two decisions before the release',
+  body: 'Shared context.',
+  questions: [
+    { id: 'docs', title: 'Ship the docs first?', body: 'The **docs** lag.', options: [{ id: 'no', label: 'No' }, { id: 'yes', label: 'Yes (Recommended)' }] },
+    { id: 'tag', title: 'Tag the release?', options: [{ id: 'tag', label: 'Tag it (Recommended)' }, { id: 'wait', label: 'Wait' }] },
+  ],
+  revision: 3,
+  ...over,
+});
+const typeIn = (v, value) => {
+  const ta = v.q('.ibx-text');
+  ta.value = value;
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+};
+
+test('a request with questions steps through them: a pick moves on, and Submit answers sends them all at once', () => {
+  const v = mountView();
+  const d = twoQuestions();
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  assert.equal(text(v.q('.ibx-progress-text')), 'Question 1 of 2');
+  assert.equal(text(v.q('.ibx-q-title')), 'Ship the docs first?');
+  assert.equal(v.q('.ibx-q-body').innerHTML, '<p class="md">The **docs** lag.</p>');
+  assert.equal(v.q('.ibx-send'), null, 'no single Send on a stepped card');
+  assert.equal(v.q('.ibx-done'), null);
+  const opts = [...v.el.querySelectorAll('.ibx-option')];
+  assert.deepEqual(opts.map((b) => b.dataset.optionId), ['yes', 'no'], 'the recommended option leads');
+  assert.ok(opts[0].classList.contains('ibx-option-recommended'));
+  assert.equal(text(opts[0].querySelector('.ibx-tag-recommended')), 'Recommended');
+  typeIn(v, ' but only the README ');
+  opts[0].click();
+  assert.equal(v.sent.some((f) => f.type === 'inbox-answer'), false, 'a pick never sends');
+  assert.equal(text(v.q('.ibx-progress-text')), 'Question 2 of 2');
+  assert.equal(v.document.activeElement, v.q('.ibx-q-title'), 'focus lands on the new question');
+  assert.equal(text(v.q('.ibx-step-next')), 'Review answers ›');
+  v.q('.ibx-step-skip').click();
+  assert.equal(text(v.q('.ibx-progress-text')), 'Review · 2 questions');
+  const items = [...v.el.querySelectorAll('.ibx-summary-item')];
+  assert.deepEqual(items.map((li) => [...li.querySelectorAll('.ibx-summary-line')].map(text)), [['Choice: Yes', 'Note: but only the README'], ['Skipped']]);
+  v.q('.ibx-submit').click();
+  assert.deepEqual(v.sent.filter((f) => f.type === 'inbox-answer'), [{
+    type: 'inbox-answer', id: d.id, revision: 3,
+    answers: [{ questionId: 'docs', optionId: 'yes', text: 'but only the README' }, { questionId: 'tag', optionId: null, text: null }],
+  }]);
+  assert.equal(text(v.q('.ibx-submit')), 'Sending…');
+  assert.equal(v.q('.ibx-submit').disabled, true);
+  v.q('.ibx-submit').click();
+  assert.equal(v.sent.filter((f) => f.type === 'inbox-answer').length, 1, 'a second click sends nothing more');
+});
+
+test('Back and Change revisit a question with its pick kept; skipping them all disables Submit', () => {
+  const v = mountView();
+  const d = twoQuestions();
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  assert.equal(v.q('.ibx-step-back').disabled, true);
+  v.q('.ibx-step-skip').click();
+  v.q('.ibx-step-skip').click();
+  assert.equal(v.q('.ibx-submit').disabled, true);
+  assert.match(text(v.q('.ibx-review')), /Answer at least one question, or dismiss the request\./);
+  v.el.querySelectorAll('.ibx-summary-change')[1].click();
+  assert.equal(text(v.q('.ibx-q-title')), 'Tag the release?');
+  assert.equal(text(v.q('.ibx-skipped')), 'Skipped. Pick an option or write an answer to include it.');
+  typeIn(v, 'after the freeze');
+  assert.equal(v.q('.ibx-skipped'), null, 'writing an answer un-skips it');
+  v.q('.ibx-step-back').click();
+  assert.equal(text(v.q('.ibx-q-title')), 'Ship the docs first?');
+  v.q('.ibx-option[data-option-id="no"]').click();
+  v.q('.ibx-step-back').click();
+  const chosen = v.q('.ibx-option.ibx-chosen');
+  assert.equal(chosen.dataset.optionId, 'no');
+  assert.equal(chosen.getAttribute('aria-pressed'), 'true');
+  assert.equal(text(v.q('.ibx-text-label')), 'Add a note (optional)');
+  v.q('.ibx-step-next').click();
+  assert.equal(v.q('.ibx-text').value, 'after the freeze', 'the note is kept per question');
+  v.q('.ibx-step-next').click();
+  v.q('.ibx-submit').click();
+  assert.deepEqual(v.sent.at(-1).answers, [{ questionId: 'docs', optionId: 'no', text: null }, { questionId: 'tag', optionId: null, text: 'after the freeze' }]);
+});
+
+test('a graph tick mid-step keeps the step, the pick and the note; a number key focuses the step\'s option', () => {
+  const v = mountView();
+  const d = twoQuestions();
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  v.q('.ibx-option[data-option-id="yes"]').click();
+  typeIn(v, 'half typed');
+  v.q('.ibx-text').focus();
+  v.view.update(graphOf([{ ...d }]));
+  assert.equal(text(v.q('.ibx-q-title')), 'Tag the release?');
+  assert.equal(v.q('.ibx-text').value, 'half typed');
+  assert.equal(v.document.activeElement, v.q('.ibx-text'));
+  v.root.focus();
+  v.press('2');
+  assert.equal(v.document.activeElement, v.q('[data-option-id="wait"]'));
+  assert.equal(v.press('3').defaultPrevented, false, 'this step has two options');
+  v.press('Enter', { ctrlKey: true });
+  assert.equal(v.sent.some((f) => f.type === 'inbox-answer'), false);
+});
+
+test('a re-ask with changed questions drops a pick that no longer exists and warns before Submit', () => {
+  const v = mountView();
+  const d = twoQuestions();
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  v.q('.ibx-option[data-option-id="yes"]').click();
+  v.q('.ibx-option[data-option-id="tag"]').click();
+  const changed = { ...d, revision: 4, questions: [{ ...d.questions[0], options: [{ id: 'maybe', label: 'Maybe (Recommended)' }, { id: 'no', label: 'No' }] }, d.questions[1]] };
+  v.view.update(graphOf([changed]));
+  assert.match(text(v.q('.ibx-changed')), /changed this request after you started answering/);
+  assert.equal(text(v.q('.ibx-submit')), 'Submit anyway');
+  v.q('.ibx-submit').click();
+  assert.deepEqual(v.sent.at(-1), {
+    type: 'inbox-answer', id: d.id, revision: 4,
+    answers: [{ questionId: 'docs', optionId: null, text: null }, { questionId: 'tag', optionId: 'tag', text: null }],
+  });
+});
+
+test('an action request with questions has no Done button', () => {
+  const v = mountView();
+  const d = twoQuestions({ kind: 'action' });
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  assert.equal(v.q('.ibx-done'), null);
+  assert.ok(v.q('.ibx-option'));
+});
+
+test('answered and closed requests with questions show each answer, or Skipped', () => {
+  const v = mountView();
+  const answers = [{ questionId: 'docs', optionId: 'yes', text: 'only the README' }, { questionId: 'tag', optionId: null, text: null }];
+  const failed = failedItem({ ...twoQuestions(), state: 'answered', answer: { optionId: null, text: null, answers, at: 1, delivery: 'failed', deliveryError: 'card archived', attempts: 1 } });
+  v.view.update(graphOf([failed]));
+  v.view.select(failed.id);
+  const lines = () => [...v.el.querySelectorAll('.ibx-summary-item')].map((li) => [text(li.querySelector('.ibx-summary-title')), ...[...li.querySelectorAll('.ibx-summary-line')].map(text)]);
+  assert.deepEqual(lines(), [['Ship the docs first?', 'Choice: Yes', 'Note: only the README'], ['Tag the release?', 'Skipped']]);
+  assert.equal(v.q('.ibx-summary-change'), null, 'nothing to change once sent');
+  assert.ok(v.q('.ibx-retry'));
+
+  const done = { ...failed, state: 'resolved', resolvedReason: 'delivered', answer: { ...failed.answer, delivery: 'delivered' }, updatedAt: 19 * MIN };
+  const expired = { ...twoQuestions(), state: 'resolved', resolvedReason: 'expired', updatedAt: 19 * MIN };
+  v.view.update(graphOf([done, expired]));
+  v.filter('closed').click();
+  v.view.select(done.id);
+  assert.deepEqual(lines(), [['Ship the docs first?', 'Choice: Yes', 'Note: only the README'], ['Tag the release?', 'Skipped']]);
+  v.view.select(expired.id);
+  assert.deepEqual(lines(), [['Ship the docs first?'], ['Tag the release?']], 'an unanswered request lists its questions');
+});
+
+test('question text never becomes markup', () => {
+  const v = mountView();
+  const d = twoQuestions({ questions: [{ id: 'a', title: XSS, options: [{ id: 'x', label: `${XSS} (Recommended)` }, { id: 'y', label: 'Y' }] }, twoQuestions().questions[1]] });
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  assert.equal(v.q('.ibx-q-title img'), null);
+  assert.equal(v.q('.ibx-option img'), null);
+  assert.equal(globalThis.pwned, undefined);
+});

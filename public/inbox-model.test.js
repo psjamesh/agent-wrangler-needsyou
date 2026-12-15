@@ -4,6 +4,7 @@ import {
   queueOrder, queueTier, closedOrder, closedAt, closedLabel, filteredList, sessionName, kindLabel, resolvedLabel, ageLabel, waitingLabel,
   sessionMeta, spawnedByLabel, nextAfter, answerPayload, stopsWork, causeOf, itemLabel, itemIconKey, isAlarm,
   isUrgent, guidanceFor, terminalText, hasDone, donePayload, deliveryProblem, sendingLabel, closeNoticeLabel, isFailed, needsAction, displayOptions,
+  questionsPayload, questionCount, questionAnswerLines,
 } from './inbox-model.js';
 import { ICONS } from './icons.js';
 
@@ -278,4 +279,26 @@ test('displayOptions marks a "(Recommended)" option, strips the suffix and lists
   const item = { options: [{ id: 'a', label: 'A (Recommended)' }] };
   displayOptions(item);
   assert.equal(item.options[0].label, 'A (Recommended)', 'the item is not changed');
+});
+
+test('questionsPayload: every question in order, unknown picks and blanks dropped, null when nothing is answered', () => {
+  const it = {
+    id: 'ibx_q', source: 'agent', kind: 'decision', revision: 2, options: [],
+    questions: [
+      { id: 'a', title: 'A?', options: [{ id: 'y', label: 'Yes (Recommended)' }, { id: 'n', label: 'No' }] },
+      { id: 'b', title: 'B?', options: [{ id: 'y', label: 'Yes (Recommended)' }, { id: 'n', label: 'No' }] },
+    ],
+  };
+  assert.deepEqual(questionsPayload(it, [{ questionId: 'b', optionId: 'zz', text: ' why ' }, { questionId: 'a', optionId: 'n' }]), {
+    type: 'inbox-answer', id: 'ibx_q', revision: 2,
+    answers: [{ questionId: 'a', optionId: 'n', text: null }, { questionId: 'b', optionId: null, text: 'why' }],
+  });
+  assert.equal(questionsPayload(it, [{ questionId: 'a', text: '  ' }]), null);
+  assert.equal(questionsPayload(it, [{ questionId: 'a', text: 'x'.repeat(4001) }]), null);
+  assert.equal(questionsPayload({ ...it, questions: [] }, [{ questionId: 'a', optionId: 'n' }]), null);
+  assert.equal(hasDone({ ...it, kind: 'action' }), false);
+  assert.equal(questionCount(it), '2 questions');
+  assert.deepEqual(questionAnswerLines(it.questions[0], { optionId: 'y', text: 'ok' }), ['Choice: Yes', 'Note: ok']);
+  assert.deepEqual(questionAnswerLines(it.questions[0], { optionId: null, text: 'later' }), ['Answer: later']);
+  assert.equal(questionAnswerLines(it.questions[0], { optionId: null, text: null }), null);
 });

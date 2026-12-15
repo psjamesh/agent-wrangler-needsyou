@@ -276,7 +276,7 @@ export function answerPayload(item, { optionId = null, text = '' } = {}) {
 }
 
 // An action request with no options gets a Done button (F9).
-export const hasDone = (item) => item?.source === 'agent' && item.kind === 'action' && !item.options?.length;
+export const hasDone = (item) => item?.source === 'agent' && item.kind === 'action' && !item.options?.length && !item.questions?.length;
 
 // What Done sends: free text `done`, with the human's note after it if any.
 export function donePayload(item, text = '') {
@@ -297,4 +297,34 @@ export function displayOptions(item) {
     ? { ...opt, label: opt.label.replace(RECOMMENDED, ' ').trim() || opt.label, recommended: true }
     : { ...opt, recommended: false }));
   return [...options.filter((o) => o.recommended), ...options.filter((o) => !o.recommended)];
+}
+
+export const hasQuestions = (item) => item?.source === 'agent' && Array.isArray(item.questions) && item.questions.length > 0;
+
+// "3 questions", or '' for a request with none.
+export const questionCount = (item) => (hasQuestions(item) ? `${item.questions.length} questions` : '');
+
+const answeredOne = (a) => Boolean(a?.optionId || a?.text);
+
+// What Submit answers would carry for a request with questions, or null when
+// nothing is answered or a note is too long. `answers` is one
+// { questionId, optionId, text } per question; a skipped one has neither.
+export function questionsPayload(item, answers = []) {
+  if (!hasQuestions(item)) return null;
+  const out = item.questions.map((q) => {
+    const a = answers.find((x) => x?.questionId === q.id) ?? {};
+    const choice = a.optionId && q.options.some((o) => o.id === a.optionId) ? a.optionId : null;
+    const note = String(a.text ?? '').trim();
+    return { questionId: q.id, optionId: choice, text: note || null };
+  });
+  if (!out.some(answeredOne) || out.some((a) => (a.text?.length ?? 0) > 4000)) return null;
+  return { type: 'inbox-answer', id: item.id, ...revisionOf(item), answers: out };
+}
+
+// One question's answer as the card words it: its choice and note, a
+// standalone answer, or null when it was skipped.
+export function questionAnswerLines(question, answer) {
+  const option = answer?.optionId ? displayOptions(question).find((o) => o.id === answer.optionId) : null;
+  if (answer?.optionId) return [`Choice: ${option ? option.label : answer.optionId}`, ...(answer.text ? [`Note: ${answer.text}`] : [])];
+  return answer?.text ? [`Answer: ${answer.text}`] : null;
 }
