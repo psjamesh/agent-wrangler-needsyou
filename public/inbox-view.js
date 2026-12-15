@@ -20,14 +20,14 @@ import { preferTerminal, temporarilyPreferTerminal, wantsTerminal } from './inbo
 import {
   queueOrder, closedOrder, closedAt, closedLabel, FILTERS, itemLabel, itemIconKey, isAlarm, isUrgent, guidanceFor,
   terminalText, resolvedLabel, waitingLabel, ageLabel, sessionMeta, sessionName, spawnedByLabel, inboxOf, isUnread,
-  isFailed, nextAfter, answerPayload, hasDone, donePayload, deliveryProblem, causeOf,
+  isFailed, nextAfter, answerPayload, hasDone, donePayload, deliveryProblem, causeOf, sendingLabel, closeNoticeLabel,
 } from './inbox-model.js';
 
 export { queueOrder } from './inbox-model.js';
 
 const LEAVE_MS = 250;
 const SEND_TIMEOUT_MS = 10000;
-const DISMISS_WARNING = 'The agent will not be told.';
+const DISMISS_WARNING = { open: 'The agent will be told it closed without an answer.', answered: 'The agent will not get your answer.' };
 const TWO_PANES_PX = 900; // styles.css: the narrow layout is a container query below this
 const FILTER_KEY = 'needsyou.filter';
 let groupHeadingId = 0;
@@ -262,7 +262,7 @@ export function createInboxView(el, api, {
     if (!item) return 'none';
     const s = inboxOf(graph)?.sessions?.[item.sessionId];
     return JSON.stringify([isTwoPanes(), item.id, item.kind, item.source, item.title, item.body, item.options, item.allowFreeText,
-      item.state, item.resolvedReason, item.answer, item.status, item.blocking, item.urgency, s?.name, s?.taskName, sessionMeta(graph, item),
+      item.state, item.resolvedReason, item.answer, item.closeNotice, item.status, item.blocking, item.urgency, s?.name, s?.taskName, sessionMeta(graph, item),
       isFailed(item) ? deliveryProblem(graph, item).text : null,
       spawnedByLabel(graph, item), choices.get(item.id) ?? null, confirming === item.id, sending.has(item.id), terminal?.id === item.id]);
   }
@@ -366,7 +366,7 @@ export function createInboxView(el, api, {
   function dismissControls(item, actions, { primary = false } = {}) {
     if (confirming === item.id) {
       const box = make('div', 'ibx-confirm');
-      box.appendChild(make('p', 'ibx-confirm-text', DISMISS_WARNING));
+      box.appendChild(make('p', 'ibx-confirm-text', DISMISS_WARNING[item.state] ?? DISMISS_WARNING.answered));
       const yes = button('ibx-danger ibx-confirm-yes', 'Dismiss', () => dismiss(item));
       yes.dataset.ibxRole = 'confirm-yes';
       const no = button('ibx-confirm-no', 'Cancel', () => { confirming = null; renderDetail(); focusRole('dismiss'); });
@@ -476,7 +476,8 @@ export function createInboxView(el, api, {
     const busy = sending.has(item.id);
     // Retrying an archived session can't work until it is restored, so there
     // Dismiss leads and Retry stays for after a restore.
-    const retry = button(`${problem.archived ? '' : 'ibx-primary '}ibx-retry`, busy ? 'Retrying…' : 'Retry', () => retryItem(item), { disabled: busy });
+    const label = problem.uncertain ? 'Send again' : 'Retry';
+    const retry = button(`${problem.archived ? '' : 'ibx-primary '}ibx-retry`, busy ? 'Retrying…' : label, () => retryItem(item), { disabled: busy });
     if (!problem.archived) retry.dataset.ibxRole = 'primary';
     actions.appendChild(retry);
     dismissControls(item, actions, { primary: problem.archived });
@@ -507,7 +508,7 @@ export function createInboxView(el, api, {
     if (a.text) wrap.appendChild(make('p', 'ibx-answer-note', `Your note: ${a.text}`));
 
     const closed = make('p', 'ibx-d-closed');
-    const how = item.state === 'answered' ? 'Answer sending' : `Closed: ${resolvedLabel(item)}`;
+    const how = item.state === 'answered' ? sendingLabel(item) : `Closed: ${resolvedLabel(item)}`;
     closed.appendChild(make('span', 'ibx-d-closed-reason', how));
     if (item.state === 'resolved' && item.resolvedNote) {
       closed.appendChild(doc.createTextNode(': '));
@@ -522,6 +523,8 @@ export function createInboxView(el, api, {
     closed.appendChild(make('span', 'ibx-d-closed-age', `${ageLabel(when, now())} ago`));
     closed.appendChild(doc.createTextNode(')'));
     wrap.appendChild(closed);
+    const told = closeNoticeLabel(item);
+    if (told) wrap.appendChild(make('p', 'ibx-d-notice', told));
     return wrap;
   }
 
@@ -558,7 +561,7 @@ export function createInboxView(el, api, {
   function retryItem(item) {
     if (sending.has(item.id)) return;
     markSending(item);
-    api.send({ type: 'inbox-retry', id: item.id });
+    api.send({ type: 'inbox-retry', id: item.id, ...(item.answer?.delivery === 'uncertain' ? { confirm: true } : {}) });
     renderDetail();
   }
 
