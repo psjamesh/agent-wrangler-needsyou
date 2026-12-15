@@ -54,6 +54,7 @@
       },
       "questions": {
         "description": "2-4 independent decisions answered one at a time in one card; the human may skip any. Not with top-level options or kind approval. title names the set and body gives the shared context.",
+        "minItems": 2,
         "maxItems": 4,
         "type": "array",
         "items": {
@@ -61,7 +62,7 @@
           "properties": {
             "id": {
               "type": "string",
-              "maxLength": 32,
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
               "description": "A short lowercase slug (a-z, 0-9, -), unique in this request."
             },
             "title": {

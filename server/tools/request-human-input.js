@@ -1,4 +1,4 @@
-import { AGENT_KINDS, URGENCIES, LIMITS, validateAgentRequest } from '../item.js';
+import { AGENT_KINDS, URGENCIES, LIMITS, OPTION_ID_RE, validateAgentRequest } from '../item.js';
 import { canAsk, refusalText } from '../can-ask.js';
 import { okWithNotices, errorResult, NO_IDENTITY } from './result.js';
 
@@ -42,11 +42,11 @@ export function inputSchema({ host }) {
     body: z.string().max(LIMITS.body).optional().describe('Markdown: the context, the trade-offs and what you recommend.'),
     options: z.array(optionSchema).max(LIMITS.options).optional().describe('2-4 suggested choices where there is one. The human can always answer with text instead. Not with questions.'),
     questions: z.array(z.object({
-      id: z.string().max(32).describe('A short lowercase slug (a-z, 0-9, -), unique in this request.'),
+      id: z.string().regex(OPTION_ID_RE).describe('A short lowercase slug (a-z, 0-9, -), unique in this request.'),
       title: z.string().min(1).max(LIMITS.questionTitle).describe('The one decision this question asks.'),
       body: z.string().max(LIMITS.questionBody).optional().describe('Markdown: context for this question only.'),
       options: z.array(optionSchema).max(LIMITS.options).describe('2-6 choices for this question; exactly one label ends with (Recommended).'),
-    }).strict()).max(LIMITS.questions).optional().describe('2-4 independent decisions answered one at a time in one card; the human may skip any. Not with top-level options or kind approval. title names the set and body gives the shared context.'),
+    }).strict()).min(2).max(LIMITS.questions).optional().describe('2-4 independent decisions answered one at a time in one card; the human may skip any. Not with top-level options or kind approval. title names the set and body gives the shared context.'),
     allow_free_text: z.boolean().optional().describe('Deprecated compatibility parameter; ignored. Every request allows a standalone text answer or an optional note with a selected choice.'),
     blocking: z.boolean().optional().describe('Whether you are stopping until the answer arrives. Default true: end your turn after the call.'),
     urgency: z.enum(URGENCIES).optional().describe('high only when waiting is costly (e.g. something is broken or a deadline is close).'),

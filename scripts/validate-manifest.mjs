@@ -163,6 +163,8 @@ try {
   const q = (id, extra = {}) => ({ id, title: `Question ${id}?`, options: [{ label: 'Yes (Recommended)' }, { label: 'No' }], ...extra });
   assert.equal(schema.safeParse(ask({ questions: [q('a'), q('b', { body: 'why' })] })).success, true);
   for (const bad of [
+    ask({ questions: [q('a')] }),
+    ask({ questions: [q('A'), q('b')] }),
     ask({ questions: [q('a'), { ...q('b'), extra: 1 }] }),
     ask({ questions: ['a', 'b', 'c', 'd', 'e'].map((id) => q(id)) }),
     ask({ questions: [q('a', { title: 'x'.repeat(201) }), q('b')] }),
