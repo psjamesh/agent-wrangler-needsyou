@@ -132,9 +132,9 @@ jobs:
           mode: enforce
           disable-docker: true
           fail-on-tampering: true
-          # azure.archive.ubuntu.com is the runner's apt mirror, for tmux. Its
-          # other apt sources (packages.microsoft.com, esm) stay blocked; apt
-          # only warns.
+          # azure.archive.ubuntu.com serves tmux. Runners on AWS default to a
+          # regional ec2 mirror, so the apt step pins azure in apt-mirrors.txt.
+          # packages.microsoft.com and esm stay blocked; apt only warns.
           allowed-domains: |
             registry.npmjs.org
             azure.archive.ubuntu.com
@@ -171,6 +171,8 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: agent-wrangler
 
-      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - run: |
+          echo https://azure.archive.ubuntu.com/ubuntu/ | sudo tee /etc/apt/apt-mirrors.txt
+          sudo apt-get update && sudo apt-get install -y tmux
 
       - run: scripts/boot-smoke.sh
