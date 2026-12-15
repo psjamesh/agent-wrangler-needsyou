@@ -28,7 +28,7 @@ export const answerHandler = {
     // store.answer checks the revision, the option, a nonempty answer and text length.
     store.answer(id, { optionId: msg.optionId, text: msg.text, revision });
     try {
-      await deliverAnswer(host, store, id);
+      await deliverAnswer(host, store, id, { ready: (i) => i.answer.delivery === 'pending' && i.answer.attempts === 0 });
     } finally {
       await host.rebuild();
     }
@@ -47,8 +47,10 @@ export const retryHandler = {
     // It may already be in the session: sending again needs the human's say-so.
     if (delivery === 'uncertain' && msg.confirm !== true) throw new Error('this answer may already have reached the session — check its terminal, then confirm to send it again');
     if (item.answer.attempts - item.answer.retries >= MAX_DELIVERY_ATTEMPTS) throw new Error('delivery keeps failing — open the session');
+    const { attempts } = item.answer;
     try {
-      await deliverAnswer(host, store, id);
+      // Unless another send got there first while this one waited its turn.
+      await deliverAnswer(host, store, id, { ready: (i) => i.answer.attempts === attempts && i.answer.delivery !== 'sending' });
     } finally {
       await host.rebuild();
     }

@@ -43,8 +43,10 @@ ticket keys, chat channels, colleague names, credentials. Keep examples generic
   named `test`, `tests`, `__tests__`, `spec` or `__mocks__`, `node_modules`, and the root `skills/`.
   Even so, keep the manifest in `server/manifest.js` with the root `index.js` only re-exporting it,
   and have tests import `./manifest.js`, never the root: the scanner's rule can change.
-- **`host.sessions.*` has no `status`, `waitingFor` or `waitingReason`.** Only the browser's graph
-  does, so status detection runs client-side (`public/observer.js` → `inbox-observe`).
+- **`host.sessions.*` has no `waitingFor`.** Status detection runs client-side
+  (`public/observer.js` → `inbox-observe`). The projection does carry `status` (null when the
+  board has no node for the card), `dormant`, `snoozedUntil` and `suspendPending` (host API
+  ≥1.59): `sessionRunning` in `server/answer.js` reads them so a closure notice never wakes a card.
 - **`host.deliver(sessionId, text)` resolves to `{ mode: 'live' | 'dormant' }` on success and
   `{ mode: 'error', error }` on failure**, including an archived card, which it refuses. It does
   not return `{ ok }`, and it does not throw for a refusal. It may add `outcome`: `'rejected'`

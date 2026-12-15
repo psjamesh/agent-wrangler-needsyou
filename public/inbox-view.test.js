@@ -390,8 +390,11 @@ test('clicking the selected choice again preserves drafts for text-only keyboard
     assert.ok(v.q('.ibx-text') === chosenField, 'unchanged tick keeps the field');
     v.view.update(graphOf([{ ...d, body: 'More context', updatedAt: 2 }]));
     assert.equal(v.q('.ibx-text').value, ' after lunch ');
-    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'true');
+    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'false', 'a choice made before the request changed is cleared');
+    assert.ok(v.q('.ibx-changed'));
     assert.equal(v.q('.ibx-send').disabled, false);
+    v.q('.ibx-option').click();
+    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'true');
     v.q('.ibx-option').click();
     assert.equal(v.q('.ibx-clear-choice'), null);
     assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'false');
@@ -1613,4 +1616,51 @@ test('blocked storage still permits presentation changes and native select keys 
   select.focus();
   assert.equal(v.press('ArrowDown').defaultPrevented, false);
   assert.equal(v.view.selectedId, null);
+});
+
+test('a draft started before the agent changed the request is never sent against the new text unseen', () => {
+  const v = mountView();
+  const r1 = item({ title: 'Approve staging?', revision: 1, options: [{ id: 'yes', label: 'Yes' }] });
+  v.view.update(graphOf([r1]));
+  v.view.select(r1.id);
+  const ta = v.q('.ibx-text');
+  ta.value = 'approved';
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+  v.view.update(graphOf([{ ...r1, title: 'Approve production?', revision: 2, updatedAt: r1.updatedAt + 1 }]));
+  assert.match(text(v.q('.ibx-changed')), /The agent changed this request after you started answering/);
+  assert.equal(text(v.q('.ibx-send')), 'Send anyway');
+  assert.equal(v.q('.ibx-text').value, 'approved', 'the draft is kept for the human to check');
+  v.q('.ibx-send').click();
+  assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: r1.id, revision: 2, text: 'approved' });
+});
+
+test('editing a draft after the change confirms it; a revision-only re-ask changes nothing but the revision sent', () => {
+  const v = mountView();
+  const r1 = item({ title: 'Approve staging?', revision: 1 });
+  v.view.update(graphOf([r1]));
+  v.view.select(r1.id);
+  let ta = v.q('.ibx-text');
+  ta.value = 'ok';
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+  v.view.update(graphOf([{ ...r1, revision: 2, updatedAt: r1.updatedAt + 1 }]));
+  assert.equal(v.q('.ibx-changed'), null, 'same text, nothing to check');
+  v.view.update(graphOf([{ ...r1, title: 'Approve prod?', revision: 3, updatedAt: r1.updatedAt + 2 }]));
+  ta = v.q('.ibx-text');
+  ta.value = 'ok for prod';
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+  assert.equal(v.q('.ibx-changed'), null);
+  assert.equal(text(v.q('.ibx-send')), 'Send');
+  v.q('.ibx-send').click();
+  assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: r1.id, revision: 3, text: 'ok for prod' });
+});
+
+test('a choice made before the options changed is cleared', () => {
+  const v = mountView();
+  const r1 = item({ revision: 1, options: [{ id: 'a', label: 'Staging' }, { id: 'b', label: 'Both' }] });
+  v.view.update(graphOf([r1]));
+  v.view.select(r1.id);
+  v.q('.ibx-option[data-option-id="a"]').click();
+  v.view.update(graphOf([{ ...r1, revision: 2, options: [{ id: 'a', label: 'Production' }, { id: 'b', label: 'Both' }], updatedAt: r1.updatedAt + 1 }]));
+  assert.equal(v.q('.ibx-option.ibx-chosen'), null);
+  assert.ok(v.q('.ibx-changed'));
 });

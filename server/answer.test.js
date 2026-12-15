@@ -54,11 +54,11 @@ test('a refusal is recorded as failed with its error verbatim, not thrown', asyn
   assert.equal(out.answer.attempts, 1);
 });
 
-test('a throwing or odd host.deliver is also a failure, and long errors are clipped', async () => {
+test('a throwing host.deliver is uncertain, an odd one a failure, and long errors are clipped', async () => {
   const thrower = fakeHost({ deliver: () => { throw new Error('x'.repeat(900)); }, now: clock(), idGen: seq() });
   const a = answered(thrower, { optionId: 'copy' });
   const out = await deliverAnswer(thrower.host, thrower.store, a.id);
-  assert.equal(out.answer.delivery, 'failed');
+  assert.equal(out.answer.delivery, 'uncertain');
   assert.equal(out.answer.deliveryError.length, 500);
 
   const odd = fakeHost({ deliver: () => ({ ok: true }), now: clock(), idGen: seq() });

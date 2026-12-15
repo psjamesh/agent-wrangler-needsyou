@@ -28,7 +28,14 @@ The non-obvious decisions behind `public/index.js`, `public/inbox-*.js`,
   recommended queue, with **Retry**. So does one that may not have arrived
   (`uncertain`), with **Send again**, which confirms the resend.
 - A closed request says whether its session was told it closed without an
-  answer (`.ibx-d-notice`), when a notice was due.
+  answer (`.ibx-d-notice`), when a notice was due, or that it will be told
+  once it runs again.
+- When the agent changes a request's title, body or options after the human
+  started an answer, a note says so, a choice made for the old options is
+  cleared, the draft is kept, and **Send** reads **Send anyway** until the
+  human edits the draft. A re-ask with the same text changes nothing visible.
+  The detail re-renders on every revision, so a frame always carries the
+  revision on screen.
 - "Unread" decides only the row dot, never the order or the badge.
 
 ## Keyboard and focus

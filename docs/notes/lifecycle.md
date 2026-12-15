@@ -20,8 +20,8 @@ The non-obvious decisions behind `server/lifecycle.js` and `server/sweeps.js`.
 - `delivery` (every 15 s) sends, oldest first, answers and closure notices
   that are `pending` and due: never attempted because the server stopped
   first, or waiting for an automatic retry. A tick that finds the previous one
-  still sending leaves the work to it. It wakes a dormant card, as an answer
-  would.
+  still sending leaves the work to it. An answer wakes a dormant card; a
+  closure notice waits until its session is running.
 - `retention` (hourly) removes resolved items older than **Keep resolved
   items** days (default 7).
 - `retention-boot` runs retention once, 30 s after activation. Sweeps only have

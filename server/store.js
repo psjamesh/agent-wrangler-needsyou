@@ -74,7 +74,9 @@ export class InboxStore {
   // A send cut off by a restart: an answer may already be in the session, so
   // the human decides; a closure notice is only news, so it is sent again. An
   // answered item still 'pending' with no attempt recorded was saved by 0.1.18
-  // or earlier, which set 'pending' and sent at once, so it is treated the same.
+  // or earlier (its answer has no revision), which set 'pending' and sent at
+  // once, so it is treated the same. A newer one never left its queue: the
+  // delivery sweep sends it.
   _recoverInterrupted() {
     let changed = false;
     for (const item of this.items) {
@@ -82,7 +84,7 @@ export class InboxStore {
       if (a?.delivery === 'sending') {
         Object.assign(a, { delivery: 'uncertain', deliveryError: INTERRUPTED, attemptId: null });
         changed = true;
-      } else if (item.state === 'answered' && a?.delivery === 'pending' && a.lastAttemptAt === null && a.retryAt === null) {
+      } else if (item.state === 'answered' && a?.delivery === 'pending' && a.lastAttemptAt === null && a.retryAt === null && a.revision === null) {
         Object.assign(a, { delivery: 'uncertain', deliveryError: LEGACY_PENDING });
         changed = true;
       }
@@ -237,6 +239,18 @@ export class InboxStore {
     Object.assign(r, { delivery: 'sending', attemptId: crypto.randomBytes(6).toString('hex'), lastAttemptAt: t, retryAt: null, attempts: r.attempts + 1 });
     this._save();
     return r.attemptId;
+  }
+
+  // A send that is waiting on something outside it (a closure notice waiting
+  // for its session to run): says why, without counting an attempt.
+  holdDelivery(id, channel, reason) {
+    const item = this._find(id);
+    const r = receiptOf(item, channel);
+    const why = String(reason).slice(0, LIMITS.deliveryError);
+    if (!r || r.delivery !== 'pending' || r.deliveryError === why) return structuredClone(item);
+    r.deliveryError = why;
+    this._save();
+    return structuredClone(item);
   }
 
   // Records the outcome of attempt `attemptId`: 'delivered', 'failed',

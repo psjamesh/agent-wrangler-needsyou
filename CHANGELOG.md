@@ -17,7 +17,14 @@
   **Send again** instead of being counted as delivered.
 - **Closure notices.** When an unanswered request expires or you dismiss it,
   the asking session gets a `[Needs you] … closed without an answer` message,
-  and the closed item shows whether it was told.
+  and the closed item shows whether it was told. A session that is not running
+  is told when it next runs: a notice never wakes it.
+
+### Fixed
+
+- An answer the session never confirmed (Agent Wrangler reports `outcome:
+  'unknown'`, for example a woken terminal that was not ready) was counted as
+  delivered. Sends to one session no longer overlap.
 
 ## 0.1.18
 

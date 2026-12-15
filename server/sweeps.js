@@ -1,4 +1,4 @@
-import { deliverAnswer, deliverCloseNotice } from './answer.js';
+import { deliverAnswer, deliverCloseNotice, isDue } from './answer.js';
 
 // Expiry, delivery and retention sweeps (docs/specs/ws5-lifecycle.md). A sweep is
 // `{ id, everyMs, run({ host }) }`, fire-and-forget; a throw is logged by the host.
@@ -39,9 +39,8 @@ async function resolveExpired(host) {
   }
 }
 
-const due = (r, t) => r?.delivery === 'pending' && (r.retryAt ?? 0) <= t;
-
-// Sends every answer and closure notice still waiting, oldest first: never attempted (the
+// Sends every answer and closure notice still waiting, oldest first (a notice
+// only once its session is running): never attempted (the
 // server stopped first) or due an automatic retry. One send at a time; a sweep
 // tick that finds one still running leaves it to that run.
 const running = new WeakSet();
@@ -56,10 +55,11 @@ async function sendDue(host) {
       // this item to be received, dismissed, archived or removed meanwhile.
       const item = store.get(id);
       const t = store.now();
-      if (item?.state === 'answered' && due(item.answer, t)) await deliverAnswer(host, store, id);
-      else if (item?.state === 'resolved' && due(item.closeNotice, t)) await deliverCloseNotice(host, store, id);
+      let after;
+      if (item?.state === 'answered' && isDue(item.answer, t)) after = await deliverAnswer(host, store, id);
+      else if (item?.state === 'resolved' && isDue(item.closeNotice, t)) after = await deliverCloseNotice(host, store, id);
       else continue;
-      sent++;
+      if (after?.updatedAt !== item.updatedAt || JSON.stringify(after?.closeNotice) !== JSON.stringify(item.closeNotice)) sent++;
     }
   } finally {
     running.delete(store);

@@ -222,9 +222,12 @@ entries, strings ≤500 chars.
 
 ## 6. Answer delivery (`server/answer.js`, WS-2)
 
-`deliverAnswer(host, store, id) -> Promise<Item>` starts an attempt (`beginDelivery`, persisted as
-`sending`), calls `host.deliver(item.sessionId, text)` and records the outcome
-(`finishDelivery`). It never throws for a delivery failure. `host.deliver` resolves:
+`deliverAnswer(host, store, id, { ready? }) -> Promise<Item>` queues the send behind any other
+send to the same session (answers, retries, the sweep and closure notices share one queue per
+session, so two pastes never overlap). When its turn comes it re-reads the item and sends only if
+`ready(item)` still holds, then starts an attempt (`beginDelivery`, persisted as `sending`), calls
+`host.deliver(item.sessionId, text)` and records the outcome (`finishDelivery`). It never throws
+for a delivery failure. `host.deliver` resolves:
 
 | result | recorded as | then |
 | --- | --- | --- |
@@ -232,7 +235,8 @@ entries, strings ≤500 chars.
 | `{ mode: 'live' \| 'dormant', outcome: 'unknown', error }` | `uncertain` | it may not have landed: the human checks, and only an explicit resend (`confirm`) sends it again |
 | `{ mode: 'error', outcome: 'rejected', error }` | `pending` + `retryAt` | nothing was sent (compacting, starting): retried automatically after 30 s, doubling to 10 min, at most 5 times, then `failed` |
 | `{ mode: 'error', outcome: 'unknown', error }` | `uncertain` | as above |
-| `{ mode: 'error', error }`, a throw, anything else | `failed` | the human retries (at most 5 attempts that were not automatic retries) |
+| a throw | `uncertain` | it may have thrown after pasting |
+| `{ mode: 'error', error }`, anything else | `failed` | the human retries (at most 5 attempts that were not automatic retries) |
 
 An outcome for an attempt that is no longer the latest is dropped. The `delivery` sweep (every
 15 s) sends, oldest first, every answer and closure notice that is `pending` and due: one never
@@ -250,7 +254,10 @@ Note: <free text>                           ← omitted when empty
 
 `deliverCloseNotice(host, store, id)` sends the closure notice of an agent request closed
 without an answer as `expired` (the expiry sweep) or `dismissed` (the human), with the same
-receipt rules. A withdrawal is the agent's own act and an archived card refuses delivery, so
+receipt rules. A notice is news, not the human's answer, so it is only sent to a running
+session: one that is dormant, suspending, snoozed, archived or not on the board keeps it
+`pending` with a reason (`holdDelivery`, no attempt counted), and the `delivery` sweep sends it
+once the session runs again. A withdrawal is the agent's own act and an archived card refuses delivery, so
 neither gets one. Closure text:
 
 ```
@@ -258,8 +265,8 @@ neither gets one. Closure text:
 No choice or approval was given. If you still need it, ask again with request_human_input; otherwise carry on without it.
 ```
 
-Delivering to a dormant card wakes it, which launches the agent; that holds for closure notices
-too.
+Delivering an answer to a dormant card wakes it, which launches the agent. A closure notice never
+does.
 
 We deliberately do not use mail. Extension mail is sent as `ext:needsyou` and framed as an untrusted
 peer message inviting a `send_message` reply to an address that isn't a session.

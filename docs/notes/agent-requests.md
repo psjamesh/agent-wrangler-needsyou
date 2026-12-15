@@ -71,8 +71,8 @@ The non-obvious decisions behind `server/tools/`, `server/answer.js`,
   be lost silently. `error` with `outcome: 'rejected'` (compacting, starting)
   sent nothing, so the `delivery` sweep retries it after 30 s, doubling to
   10 min, five times. Anything else is `failed` and waits for **Retry**.
-  `uncertain` is never resent automatically: **Send again** sends
-  `confirm: true`. Automatic retries don't count toward the human's five.
+  `uncertain` (also a thrown `host.deliver`) is never resent automatically:
+  **Send again** sends `confirm: true`. Automatic retries don't count toward the human's five.
 - **Listing is a receipt.** `list_my_human_requests` returning an answered
   request marks it delivered (`deliveryMode: 'recovered'`): the agent has the
   answer, so the human is not asked to resend it.
@@ -83,6 +83,19 @@ The non-obvious decisions behind `server/tools/`, `server/answer.js`,
   the agent's own act and an archived card refuses delivery, so neither gets
   one; the closed item still says why it closed. A notice cut off by a restart
   is simply sent again: a duplicate notice does no harm.
+- **A closure notice never wakes a card.** Waking a dormant card launches a
+  billed agent, which is right for the human's answer but not for news. A
+  notice waits, `pending` with a reason, until `host.sessions.get` shows the
+  session running (`status` set, not `dormant`, `suspendPending` or snoozed),
+  then the `delivery` sweep sends it. The queen ruled this on 2026-12-15; a
+  dismissal is held the same way for simplicity.
+- **One send at a time per session.** Answers, retries, the sweep and closure
+  notices go through one queue per session (`enqueue` in `server/answer.js`):
+  two concurrent pastes into one terminal can fuse into one prompt. A queued
+  job re-reads the item and sends only if it still should (an answer's first
+  send needs `attempts === 0`, a retry the attempt count it was clicked at).
+- **A thrown `host.deliver` is `uncertain`**: the live path can throw after
+  pasting.
 - **Delivering to a dormant card wakes it**, which launches the agent. Keep that
   in mind when testing: `scripts/dev-smoke.mjs` delivers only to an archived
   card, which is refused.

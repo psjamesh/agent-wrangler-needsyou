@@ -47,39 +47,82 @@ export function classifyDelivery(result) {
   return { delivery: 'failed', deliveryError: 'host.deliver returned an unexpected result' };
 }
 
-async function attempt(host, store, id, channel, text) {
-  const attemptId = store.beginDelivery(id, channel);
-  if (!attemptId) return store.get(id);
-  let result;
-  try {
-    result = await host.deliver(store.get(id).sessionId, text);
-  } catch (err) {
-    result = { mode: 'error', error: String(err?.message ?? err) };
-  }
-  const outcome = classifyDelivery(result);
-  if (outcome.delivery === 'retry') {
-    const { retries } = store.get(id)[channel];
-    Object.assign(outcome, retries < MAX_AUTO_RETRIES
-      ? { delivery: 'pending', retryAt: store.now() + retryDelay(retries) }
-      : { delivery: 'failed' });
-  }
-  return store.finishDelivery(id, channel, attemptId, outcome) ?? store.get(id);
+// One queue per asking session, shared by every path that sends to it (an
+// answer, a retry, the sweep, a closure notice): two pastes into one terminal
+// at once can fuse into one prompt. Each job re-reads the item before sending.
+const queues = new WeakMap();
+function enqueue(store, sessionId, job) {
+  let tails = queues.get(store);
+  if (!tails) queues.set(store, (tails = new Map()));
+  const run = (tails.get(sessionId) ?? Promise.resolve()).then(job);
+  const tail = run.catch(() => {});
+  tails.set(sessionId, tail);
+  tail.then(() => { if (tails.get(sessionId) === tail) tails.delete(sessionId); });
+  return run;
 }
+
+// A closure notice is news, not the human's answer: it never wakes a dormant,
+// suspending or snoozed card, which would launch a billed agent. It waits for
+// the session to be running.
+export const HELD = 'The session is not running; it will be told when it runs again.';
+export function sessionRunning(host, sessionId, now) {
+  let s;
+  try {
+    s = host.sessions.get(sessionId);
+  } catch {
+    return false;
+  }
+  return Boolean(s && !s.archived && s.status != null && s.dormant === false && !s.suspendPending
+    && !(Number.isFinite(s.snoozedUntil) && s.snoozedUntil > now));
+}
+
+function attempt(host, store, id, channel, text, ready) {
+  const queued = store.get(id);
+  if (!queued) throw new Error('unknown inbox item');
+  return enqueue(store, queued.sessionId, async () => {
+    const item = store.get(id);
+    if (!item || !ready(item)) return item;
+    if (channel === 'closeNotice' && !sessionRunning(host, item.sessionId, store.now())) return store.holdDelivery(id, channel, HELD);
+    const attemptId = store.beginDelivery(id, channel);
+    if (!attemptId) return store.get(id);
+    let result;
+    try {
+      result = await host.deliver(item.sessionId, text);
+    } catch (err) {
+      // It may have thrown after pasting, so the text may already be there.
+      result = { mode: 'error', outcome: 'unknown', error: String(err?.message ?? err) };
+    }
+    const outcome = classifyDelivery(result);
+    if (outcome.delivery === 'retry') {
+      const { retries } = store.get(id)[channel];
+      Object.assign(outcome, retries < MAX_AUTO_RETRIES
+        ? { delivery: 'pending', retryAt: store.now() + retryDelay(retries) }
+        : { delivery: 'failed' });
+    }
+    return store.finishDelivery(id, channel, attemptId, outcome) ?? store.get(id);
+  });
+}
+
+export const isDue = (r, t) => r?.delivery === 'pending' && (r.retryAt ?? 0) <= t;
 
 // One delivery attempt for an `answered` item -> the item afterwards. A
 // failure is recorded on the answer, never thrown: a refusal waits for the
 // human's Retry, a session that was not ready is retried automatically, and a
 // send that may or may not have landed waits for the human to check.
-export async function deliverAnswer(host, store, id) {
+// `ready(item)` is checked again when the item's turn in its session's queue
+// comes; by default the answer must still be waiting to be sent.
+export async function deliverAnswer(host, store, id, { ready } = {}) {
   const item = store.get(id);
   if (!item) throw new Error('unknown inbox item');
   if (item.state !== 'answered') throw new Error(`this request is ${item.state}, not answered`);
-  return attempt(host, store, id, 'answer', answerText(item));
+  const check = ready ?? ((i) => isDue(i.answer, store.now()));
+  return attempt(host, store, id, 'answer', answerText(item), (i) => i.state === 'answered' && check(i));
 }
 
-// Tells the asking session that its request closed without an answer.
+// Tells the asking session that its request closed without an answer, once
+// it is running.
 export async function deliverCloseNotice(host, store, id) {
   const item = store.get(id);
   if (!item?.closeNotice) return item;
-  return attempt(host, store, id, 'closeNotice', closeNoticeText(item));
+  return attempt(host, store, id, 'closeNotice', closeNoticeText(item), (i) => i.state === 'resolved' && isDue(i.closeNotice, store.now()));
 }

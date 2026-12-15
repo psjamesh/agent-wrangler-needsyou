@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeHost, seq, clock, tempStoreFile } from './test-helpers.js';
 import { CHANGED } from './store.js';
-import { answerText, closeNoticeText, classifyDelivery, deliverAnswer, MAX_AUTO_RETRIES, retryDelay } from './answer.js';
+import { answerText, closeNoticeText, classifyDelivery, MAX_AUTO_RETRIES, retryDelay } from './answer.js';
 import { inboxHandlers } from './handlers/index.js';
 import { makeSweeps } from './sweeps.js';
 import { lifecycleHooks } from './lifecycle.js';
@@ -240,25 +240,98 @@ test('an archived session is not told, and the closed item says why it closed', 
   assert.equal(calls.deliver.length, 0);
 });
 
-test('a closure notice to a session that cannot take it is recorded as failed', async () => {
-  const { host, store, ask, removeSession } = setup();
+test('a closure notice to a session that is gone waits and never reaches host.deliver', async () => {
+  const { host, store, calls, ask, removeSession } = setup();
   const item = ask();
   removeSession('s1');
   await handler('inbox-dismiss')({ id: item.id }, host);
   const notice = store.get(item.id).closeNotice;
-  assert.deepEqual([notice.delivery, notice.deliveryError], ['failed', 'No session s1.']);
+  assert.deepEqual([notice.delivery, notice.attempts, calls.deliver.length], ['pending', 0, 0]);
 });
 
-test('deliverAnswer is a no-op while another attempt is under way', async () => {
+test('every path that sends to one session waits its turn: never two sends at once', async () => {
+  let inFlight = 0;
+  let peak = 0;
+  const releases = [];
+  const { host, store, calls, now, ask } = setup({
+    deliver: () => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      return new Promise((r) => releases.push(() => { inFlight--; r({ mode: 'live' }); }));
+    },
+  });
+  const swept = ask();
+  store.answer(swept.id, { text: 'go' });
+  store.finishDelivery(swept.id, 'answer', store.beginDelivery(swept.id), { delivery: 'pending', deliveryError: 'compacting', retryAt: now() });
+  const answered = ask();
+  const failed = ask();
+  store.answer(failed.id, { text: 'go' });
+  store.setDelivery(failed.id, { delivery: 'failed', deliveryError: 'nope' });
+  const dismissed = ask();
+
+  const running = [
+    sweep('delivery').run({ host }),
+    handler('inbox-answer')({ id: answered.id, optionId: 'a' }, host),
+    handler('inbox-retry')({ id: failed.id }, host),
+    handler('inbox-dismiss')({ id: dismissed.id }, host),
+  ];
+  for (let i = 0; i < 4; i++) {
+    while (releases.length === 0) await new Promise((r) => setImmediate(r));
+    releases.shift()();
+  }
+  await Promise.all(running);
+  assert.equal(peak, 1);
+  assert.equal(calls.deliver.length, 4);
+  for (const id of [swept.id, answered.id, failed.id]) assert.equal(store.get(id).resolvedReason, 'delivered');
+  assert.equal(store.get(dismissed.id).closeNotice.delivery, 'delivered');
+});
+
+test('a queued send that another path already made is not made again', async () => {
   let release;
   const { host, store, calls, ask } = setup({ deliver: () => new Promise((r) => { release = r; }) });
   const item = ask();
   store.answer(item.id, { optionId: 'a' });
-  const pending = deliverAnswer(host, store, item.id);
-  const second = await deliverAnswer(host, store, item.id);
-  assert.equal(second.answer.delivery, 'sending');
+  store.setDelivery(item.id, { delivery: 'failed', deliveryError: 'nope' });
+  const first = handler('inbox-retry')({ id: item.id }, host);
+  const second = handler('inbox-retry')({ id: item.id }, host);
+  while (!release) await new Promise((r) => setImmediate(r));
   release({ mode: 'live' });
-  await pending;
+  await Promise.all([first, second]);
   assert.equal(calls.deliver.length, 1);
   assert.equal(store.get(item.id).resolvedReason, 'delivered');
+});
+
+test('a host.deliver that throws may have pasted already: uncertain, not failed', async () => {
+  const { host, store, ask } = setup({ deliver: () => { throw new Error('tmux went away after paste'); } });
+  const item = ask();
+  await handler('inbox-answer')({ id: item.id, optionId: 'a' }, host);
+  const a = store.get(item.id).answer;
+  assert.deepEqual([a.delivery, a.deliveryError], ['uncertain', 'tmux went away after paste']);
+  await assert.rejects(handler('inbox-retry')({ id: item.id }, host), /may already have reached the session/);
+});
+
+test('a closure notice waits for a dormant, snoozed, suspending or unseen session, and goes once it runs', async () => {
+  for (const [why, state] of [
+    ['dormant', { dormant: true }],
+    ['snoozed', { snoozedUntil: 1_000_000 + 60_000 }],
+    ['suspending', { suspendPending: true }],
+    ['not on the board', { status: null }],
+  ]) {
+    const { host, store, calls, ask, setSession, now } = setup();
+    setSession({ sessionId: 's1', ...state });
+    const item = ask({ expiresAt: now() + 1 });
+    now.tick(2);
+    await sweep('expiry').run({ host });
+    await sweep('delivery').run({ host });
+    const held = store.get(item.id).closeNotice;
+    assert.deepEqual([held.delivery, held.attempts, calls.deliver.length], ['pending', 0, 0], why);
+    assert.match(held.deliveryError, /not running; it will be told when it runs again/, why);
+    await handler('inbox-dismiss')({ id: ask().id }, host);
+    assert.equal(calls.deliver.length, 0, `${why}: a dismissal waits too`);
+
+    setSession({ sessionId: 's1', dormant: false, snoozedUntil: null, suspendPending: false, status: 'idle' });
+    await sweep('delivery').run({ host });
+    assert.equal(store.get(item.id).closeNotice.delivery, 'delivered', why);
+    assert.equal(calls.deliver.length, 2, why);
+  }
 });

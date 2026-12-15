@@ -255,6 +255,7 @@ test('a closed request says whether its session was told', () => {
   assert.equal(closeNoticeLabel(closed({ delivery: 'uncertain', deliveryError: 'x' })), 'The session may not have been told: x');
   assert.equal(closeNoticeLabel(closed({ delivery: 'pending', retryAt: 5 })), 'The session will be told when it is ready.');
   assert.equal(closeNoticeLabel(closed({ delivery: 'sending' })), 'Telling the session…');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'pending', deliveryError: 'The session is not running; it will be told when it runs again.' })), 'The session will be told when it runs again.');
 });
 
 test('answer and Done frames carry the revision the human saw', () => {

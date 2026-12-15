@@ -14,7 +14,8 @@ import { SETTINGS } from './manifest.js';
 // suite. Its files live under DATA_DIR, which test-setup.js points at a temp dir.
 
 // The allow-listed projections agent-wrangler hands an extension
-// (server/host-api/project.js): frozen copies, and no status/waitingFor.
+// (server/host-api/project.js): frozen copies. `status` is null when the
+// board has no node for the card.
 export function projectSession(s) {
   return Object.freeze({
     sessionId: s.sessionId,
@@ -27,6 +28,8 @@ export function projectSession(s) {
     name: s.name ?? '',
     lastLabel: s.lastLabel ?? '',
     taskId: s.taskId ?? null,
+    status: s.status !== undefined ? s.status : 'idle',
+    dormant: Boolean(s.dormant),
     archived: Boolean(s.archived),
     archivedAt: s.archivedAt ?? (s.archived ? 1 : null),
     snoozedUntil: s.snoozedUntil ?? null,
@@ -38,9 +41,6 @@ export function projectSession(s) {
     spawnedBy: s.spawnedBy ?? null,
     worktree: s.worktree ?? null,
     offBoard: s.offBoard ?? null,
-    // Not part of the projection: what the default deliver() reads to answer
-    // the way the real one does for a dormant card.
-    ...(s.dormant ? { dormant: true } : {}),
   });
 }
 

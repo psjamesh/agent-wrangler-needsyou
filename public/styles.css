@@ -197,6 +197,7 @@
 .ibx-d-closed { margin: 0; font-size: 12px; color: var(--fg-muted); }
 .ibx-d-closed-reason { color: var(--fg); }
 .ibx-d-notice { margin: 4px 0 0; font-size: 12px; color: var(--fg-muted); }
+.ibx-changed { margin: 0 0 8px; font-size: 12px; color: var(--warn-fg, var(--warn)); }
 .ibx-delivery-failed { color: var(--red-fg, var(--red)); }
 .ibx-terminal { flex: 1 1 auto; min-height: 360px; margin: 0 20px 16px; border: 1px solid var(--border-muted); border-radius: 8px; overflow: hidden; }
 

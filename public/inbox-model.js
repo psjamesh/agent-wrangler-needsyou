@@ -227,7 +227,8 @@ export function closeNoticeLabel(item) {
   if (n.delivery === 'delivered') return 'The session was told.';
   if (n.delivery === 'failed') return `The session was not told${n.deliveryError ? `: ${n.deliveryError}` : '.'}`;
   if (n.delivery === 'uncertain') return `The session may not have been told${n.deliveryError ? `: ${n.deliveryError}` : '.'}`;
-  return n.retryAt ? 'The session will be told when it is ready.' : 'Telling the session…';
+  if (n.retryAt) return 'The session will be told when it is ready.';
+  return n.deliveryError ? 'The session will be told when it runs again.' : 'Telling the session…';
 }
 
 export function shortId(id) {

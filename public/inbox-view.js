@@ -137,6 +137,11 @@ export function createInboxView(el, api, {
   const readSent = new Set();
   const drafts = new Map();
   const choices = new Map();
+  // What each request said when last seen, and the ones that changed under an
+  // answer the human had started: that answer is never silently sent against
+  // the new text (the server's revision guard backs this up).
+  const asked = new Map();
+  const changedUnder = new Set();
   const sending = new Map(); // id -> { stamp, timer }
 
   const byId = (id) => items.find((i) => i.id === id) || null;
@@ -262,7 +267,7 @@ export function createInboxView(el, api, {
     if (!item) return 'none';
     const s = inboxOf(graph)?.sessions?.[item.sessionId];
     return JSON.stringify([isTwoPanes(), item.id, item.kind, item.source, item.title, item.body, item.options, item.allowFreeText,
-      item.state, item.resolvedReason, item.answer, item.closeNotice, item.status, item.blocking, item.urgency, s?.name, s?.taskName, sessionMeta(graph, item),
+      item.state, item.resolvedReason, item.answer, item.closeNotice, item.status, item.revision, changedUnder.has(item.id), item.blocking, item.urgency, s?.name, s?.taskName, sessionMeta(graph, item),
       isFailed(item) ? deliveryProblem(graph, item).text : null,
       spawnedByLabel(graph, item), choices.get(item.id) ?? null, confirming === item.id, sending.has(item.id), terminal?.id === item.id]);
   }
@@ -401,6 +406,8 @@ export function createInboxView(el, api, {
   function agentOpenActions(item) {
     const wrap = make('div', 'ibx-d-answer');
     const busy = sending.has(item.id);
+    const changed = changedUnder.has(item.id);
+    if (changed) wrap.appendChild(make('p', 'ibx-changed', 'The agent changed this request after you started answering. Check your answer still fits before you send it.'));
     const choice = choices.get(item.id) || null;
     if (item.options.length) {
       const group = make('div', 'ibx-options');
@@ -439,6 +446,11 @@ export function createInboxView(el, api, {
     ta.value = drafts.get(item.id) || '';
     ta.addEventListener('input', () => {
       drafts.set(item.id, ta.value);
+      if (changedUnder.delete(item.id)) {
+        detailEl.querySelector('.ibx-changed')?.remove();
+        const b = detailEl.querySelector('.ibx-send');
+        if (b) b.textContent = 'Send';
+      }
       const send = detailEl.querySelector('.ibx-send');
       if (send) send.disabled = busy || !answerPayload(item, { optionId: choices.get(item.id), text: ta.value });
     });
@@ -454,7 +466,7 @@ export function createInboxView(el, api, {
       actions.appendChild(doneBtn);
     }
     const payload = answerPayload(item, { optionId: choice, text: drafts.get(item.id) || '' });
-    const sendBtn = button(`${done ? '' : 'ibx-primary '}ibx-send`, busy ? 'Sending…' : 'Send', () => send(item), { disabled: busy || !payload });
+    const sendBtn = button(`${done ? '' : 'ibx-primary '}ibx-send`, busy ? 'Sending…' : changed ? 'Send anyway' : 'Send', () => send(item), { disabled: busy || !payload });
     sendBtn.dataset.ibxRole = 'send';
     actions.appendChild(sendBtn);
     actions.appendChild(make('span', 'ibx-hint', '⌘/Ctrl+Enter sends'));
@@ -544,6 +556,7 @@ export function createInboxView(el, api, {
     if (sending.has(item.id)) return;
     const payload = answerPayload(item, { optionId: choices.get(item.id), text: drafts.get(item.id) || '' });
     if (!payload) return;
+    changedUnder.delete(item.id);
     markSending(item);
     api.send(payload);
     renderDetail();
@@ -892,6 +905,15 @@ export function createInboxView(el, api, {
   function update(nextGraph) {
     graph = nextGraph;
     items = inboxOf(graph)?.items ?? [];
+    for (const i of items) {
+      const said = JSON.stringify([i.title, i.body, i.options]);
+      const was = asked.get(i.id);
+      if (was !== undefined && was !== said && (drafts.get(i.id)?.trim() || choices.has(i.id))) {
+        changedUnder.add(i.id);
+        choices.delete(i.id);
+      }
+      asked.set(i.id, said);
+    }
     for (const [id, choice] of choices) {
       if (!byId(id)?.options.some((opt) => opt.id === choice)) choices.delete(id);
     }

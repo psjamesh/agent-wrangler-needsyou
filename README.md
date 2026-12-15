@@ -115,14 +115,16 @@ automatically. If Agent Wrangler cannot tell whether the answer arrived (it
 restarted mid-send, or the session did not confirm it), the item says so and
 shows **Send again**: check the session's terminal first.
 
-If the agent changes a request while you are answering it, your answer is
-refused with "This request changed since you opened it", so it never applies
-to a question you did not see. Read the new version and answer again.
+If the agent changes a request while you are answering it, the item says so,
+clears a choice you made, and keeps your note for you to check: **Send**
+reads **Send anyway** until you edit it. An answer that reaches Agent Wrangler
+after the request changed is refused with "This request changed since you
+opened it", so it never applies to a question you did not see.
 
 When a request closes without your answer, because it expired or you
 dismissed it, the agent is told it closed and that nothing was approved. The
-closed item shows why it closed and whether the session was told. Telling a
-dormant session wakes it.
+closed item shows why it closed and whether the session was told. A session
+that is not running is told when it next runs; the notice never wakes it.
 
 Use the buttons at the top of the list to choose what it shows:
 
