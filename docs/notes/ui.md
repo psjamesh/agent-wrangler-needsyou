@@ -23,8 +23,12 @@ The non-obvious decisions behind `public/index.js`, `public/inbox-*.js`,
   item auto-selected and answering or dismissing moving on by itself, it added
   nothing on a desktop. The `n` key stays.
 - An answer still being delivered leaves the queue and shows as "sending"
-  under **Closed**. A failed delivery comes back as the last tier of
-  recommended queue, with **Retry**.
+  under **Closed**; one waiting for an automatic retry says why and that it
+  retries by itself. A failed delivery comes back as the last tier of
+  recommended queue, with **Retry**. So does one that may not have arrived
+  (`uncertain`), with **Send again**, which confirms the resend.
+- A closed request says whether its session was told it closed without an
+  answer (`.ibx-d-notice`), when a notice was due.
 - "Unread" decides only the row dot, never the order or the badge.
 
 ## Keyboard and focus
@@ -82,11 +86,14 @@ The non-obvious decisions behind `public/index.js`, `public/inbox-*.js`,
   text says to restore it then retry, or dismiss, and **Dismiss** is the main
   button. The row says "answered <age> ago", and the "Not delivered" tag is a
   tinted danger chip (contrast 6.9 Dark, 5.9 Light).
+- An `uncertain` delivery says it may not have reached the session and to
+  check its terminal before sending it again.
 
 ## Dismissing
 
-An agent request asks you to confirm inline, since dismissing means the agent
-never gets an answer. A status item dismisses at once: it comes back on the
+An agent request asks you to confirm inline. For an open request the
+confirmation says the agent will be told it closed without an answer; for an
+answer that never arrived, that the agent will not get it. A status item dismisses at once: it comes back on the
 session's next `needs-you` episode anyway.
 
 ## Toast notifications

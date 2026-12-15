@@ -51,10 +51,38 @@ The non-obvious decisions behind `server/tools/`, `server/answer.js`,
 - The text starts `[Needs you] The human answered your request "<title>" (<id>).`,
   then `Choice:` and `Note:` lines. The skill teaches agents that prefix, so
   the format is a contract (§6).
-- `deliverAnswer` treats anything but `mode: live | dormant` as failed, and
-  records `error` results and throws the same way. It never throws for a
-  failed delivery. If the item moved on while the delivery was in flight (it was
-  withdrawn, say), it records nothing.
+- **Answers carry the revision the human saw.** Every item has a `revision`
+  that moves when the agent restates it (a dedupe re-ask), when it is answered
+  and when it closes, but not when it is read. `inbox-answer` with a revision
+  other than the current one is refused with "This request changed since you
+  opened it", so an answer never applies to text the human did not see. A
+  closed request is refused with why it closed. `revision` is optional, so an
+  older tab still works; every frame this repo builds sends it.
+- **Each delivery attempt is recorded before it is made.** `deliverAnswer`
+  persists `sending` with an attempt id before awaiting `host.deliver`, so a
+  restart mid-send is visible on the next load: the answer becomes
+  `uncertain`, because it may already be in the session. An outcome for an
+  attempt that is no longer the latest is dropped, and only one attempt runs at
+  a time.
+- **`host.deliver`'s `outcome` decides what failed means.** `live`/`dormant`
+  with `outcome: 'unknown'` (sent, but no turn confirmed, or the woken
+  terminal was not ready) and `error` with `outcome: 'unknown'` are
+  `uncertain`, not delivered: up to 0.1.18 they counted as delivered and could
+  be lost silently. `error` with `outcome: 'rejected'` (compacting, starting)
+  sent nothing, so the `delivery` sweep retries it after 30 s, doubling to
+  10 min, five times. Anything else is `failed` and waits for **Retry**.
+  `uncertain` is never resent automatically: **Send again** sends
+  `confirm: true`. Automatic retries don't count toward the human's five.
+- **Listing is a receipt.** `list_my_human_requests` returning an answered
+  request marks it delivered (`deliveryMode: 'recovered'`): the agent has the
+  answer, so the human is not asked to resend it.
+- **Closure notices.** An unanswered agent request that expires or that the
+  human dismisses gets a short `[Needs you] … closed without an answer`
+  message (contracts §6), with its own receipt on `closeNotice`. A blocking
+  agent would otherwise wait for an answer that never comes. A withdrawal is
+  the agent's own act and an archived card refuses delivery, so neither gets
+  one; the closed item still says why it closed. A notice cut off by a restart
+  is simply sent again: a duplicate notice does no harm.
 - **Delivering to a dormant card wakes it**, which launches the agent. Keep that
   in mind when testing: `scripts/dev-smoke.mjs` delivers only to an archived
   card, which is refused.

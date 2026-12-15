@@ -124,6 +124,21 @@ of `Choice` alone signals neither approval nor rejection. Do not infer a
 default option or approval from it; explicit text can approve, decline or
 propose another approach.
 
+If a request closes without an answer, because it expired or the human
+dismissed it, you get a message like this instead:
+
+```
+[Needs you] Your request "Spawn the WS-1 worker now?" (ibx_3f9a1c2b7d4e) closed without an answer: the human dismissed it.
+No choice or approval was given. If you still need it, ask again with request_human_input; otherwise carry on without it.
+```
+
+Treat it as no decision: nothing was approved. Carry on without it if you can;
+otherwise ask again, with more context if that might help.
+
+If you think you missed an answer (after a restart or a compaction), call
+`list_my_human_requests`. An answer it lists counts as received, so the human
+is not asked to send it again.
+
 ## If you get the answer some other way
 
 If the human answers in your terminal or chat instead, call
