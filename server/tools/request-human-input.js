@@ -16,7 +16,9 @@ export const DESCRIPTION =
   + 'recommendation in the body, when the choice is irreversible. Bad: "Finished the refactor, all '
   + 'tests pass" (that is a status update: say it in chat). '
   + 'Give a one-line title, put context, trade-offs and your recommendation in the body, and offer '
-  + '2-4 options where there is a choice, your recommended one first with "(Recommended)" at the end of its label. The human can always reply with standalone text instead, or add a note to a selected option. If you are about to end your turn by asking the human to '
+  + '2-4 options where there is a choice, your recommended one first with "(Recommended)" at the end of its label. The human can always reply with standalone text instead, or add a note to a selected option. '
+  + 'Ask one decision per question. To ask 2-4 independent decisions at once, pass questions instead of options: each has its own id, title, optional body and 2-6 options with exactly one "(Recommended)"; the human answers them one at a time in a single card, may skip any, and you get every answer in one message. Bundle only questions whose answers do not depend on each other: a question that depends on another\'s answer waits for that answer and goes in a later request. Approvals take no questions. '
+  + 'If you are about to end your turn by asking the human to '
   + 'choose (next steps, "should I proceed?"), call this, and also write the question, its options '
   + 'and your recommendation in your reply: the human may be chatting with you and should not have '
   + 'to switch to the queue. Don\'t tell them it is in their "Needs you" queue: the board shows them. If they answer in chat, call withdraw_human_request. Asking again with the same dedupe_key updates your earlier request instead of adding one. '
@@ -38,7 +40,13 @@ export function inputSchema({ host }) {
     kind: z.enum(AGENT_KINDS).describe('decision: choose between approaches; approval: OK an irreversible or outward-facing action; question: information only the human has; action: something only the human can do (e.g. click an OAuth consent).'),
     title: z.string().min(1).max(LIMITS.title).describe('One line: the decision or action needed.'),
     body: z.string().max(LIMITS.body).optional().describe('Markdown: the context, the trade-offs and what you recommend.'),
-    options: z.array(optionSchema).max(LIMITS.options).optional().describe('2-4 suggested choices where there is one. The human can always answer with text instead.'),
+    options: z.array(optionSchema).max(LIMITS.options).optional().describe('2-4 suggested choices where there is one. The human can always answer with text instead. Not with questions.'),
+    questions: z.array(z.object({
+      id: z.string().max(32).describe('A short lowercase slug (a-z, 0-9, -), unique in this request.'),
+      title: z.string().min(1).max(LIMITS.questionTitle).describe('The one decision this question asks.'),
+      body: z.string().max(LIMITS.questionBody).optional().describe('Markdown: context for this question only.'),
+      options: z.array(optionSchema).max(LIMITS.options).describe('2-6 choices for this question; exactly one label ends with (Recommended).'),
+    }).strict()).max(LIMITS.questions).optional().describe('2-4 independent decisions answered one at a time in one card; the human may skip any. Not with top-level options or kind approval. title names the set and body gives the shared context.'),
     allow_free_text: z.boolean().optional().describe('Deprecated compatibility parameter; ignored. Every request allows a standalone text answer or an optional note with a selected choice.'),
     blocking: z.boolean().optional().describe('Whether you are stopping until the answer arrives. Default true: end your turn after the call.'),
     urgency: z.enum(URGENCIES).optional().describe('high only when waiting is costly (e.g. something is broken or a deadline is close).'),

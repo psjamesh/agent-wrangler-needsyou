@@ -20,7 +20,7 @@ test('newItemId is ibx_ plus 12 hex', () => {
 
 test('validateAgentRequest fills defaults and maps snake_case', () => {
   assert.deepEqual(ok({ kind: 'question', title: '  Which DB?  ' }), {
-    kind: 'question', title: 'Which DB?', body: '', options: [], allowFreeText: true, blocking: true,
+    kind: 'question', title: 'Which DB?', body: '', options: [], questions: [], allowFreeText: true, blocking: true,
     urgency: 'normal', dedupeKey: null, expiresInMinutes: null,
   });
   const v = ok({
@@ -98,7 +98,7 @@ test('normaliseItem fills a complete item and clips text', () => {
   assert.equal(item.blocking, true);
   assert.equal('extra' in item, false);
   assert.deepEqual(Object.keys(item), [
-    'id', 'source', 'kind', 'sessionId', 'taskId', 'title', 'body', 'options', 'allowFreeText', 'blocking', 'urgency',
+    'id', 'source', 'kind', 'sessionId', 'taskId', 'title', 'body', 'options', 'questions', 'allowFreeText', 'blocking', 'urgency',
     'dedupeKey', 'state', 'resolvedReason', 'resolvedNote', 'createdAt', 'updatedAt', 'readAt', 'expiresAt', 'revision', 'answer', 'closeNotice',
   ]);
   assert.equal(item.revision, 1);
@@ -135,17 +135,17 @@ test('validateAnswer checks options, free text and length', () => {
   const opts = normaliseItem(base({ options: [{ id: 'a', label: 'A' }] }));
   const free = normaliseItem(base({ options: [{ id: 'a', label: 'A' }], allowFreeText: true }));
   const text = normaliseItem(base());
-  assert.deepEqual(validateAnswer(opts, { optionId: 'a' }), { optionId: 'a', text: null });
-  assert.deepEqual(validateAnswer(free, { optionId: 'a', text: ' why ' }), { optionId: 'a', text: 'why' });
-  assert.deepEqual(validateAnswer(free, { text: 'just text' }), { optionId: null, text: 'just text' });
-  assert.deepEqual(validateAnswer(text, { text: 'go' }), { optionId: null, text: 'go' });
+  assert.deepEqual(validateAnswer(opts, { optionId: 'a' }), { optionId: 'a', text: null, answers: null });
+  assert.deepEqual(validateAnswer(free, { optionId: 'a', text: ' why ' }), { optionId: 'a', text: 'why', answers: null });
+  assert.deepEqual(validateAnswer(free, { text: 'just text' }), { optionId: null, text: 'just text', answers: null });
+  assert.deepEqual(validateAnswer(text, { text: 'go' }), { optionId: null, text: 'go', answers: null });
   assert.throws(() => validateAnswer(opts, { optionId: 'z' }), /not one of/);
-  assert.deepEqual(validateAnswer(opts, { optionId: 'a', text: ' why ' }), { optionId: 'a', text: 'why' });
-  assert.deepEqual(validateAnswer(opts, { optionId: 'a', text: '  \n ' }), { optionId: 'a', text: null });
+  assert.deepEqual(validateAnswer(opts, { optionId: 'a', text: ' why ' }), { optionId: 'a', text: 'why', answers: null });
+  assert.deepEqual(validateAnswer(opts, { optionId: 'a', text: '  \n ' }), { optionId: 'a', text: null, answers: null });
   assert.equal(validateAnswer(opts, { optionId: 'a', text: 'x'.repeat(4000) }).text.length, 4000);
   assert.throws(() => validateAnswer(opts, { optionId: 'a', text: 'x'.repeat(4001) }), /at most 4000/);
   const legacy = { ...opts, allowFreeText: false };
-  assert.deepEqual(validateAnswer(legacy, { text: ' another approach ' }), { optionId: null, text: 'another approach' });
+  assert.deepEqual(validateAnswer(legacy, { text: ' another approach ' }), { optionId: null, text: 'another approach', answers: null });
   assert.equal(validateAnswer(legacy, { text: 'x'.repeat(4000) }).text.length, 4000);
   assert.throws(() => validateAnswer(legacy, { text: 'x'.repeat(4001) }), /at most 4000/);
   assert.throws(() => validateAnswer(legacy, { text: ' \n ' }), /choose an option/);

@@ -44,7 +44,7 @@ test('answer -> deliver resolves as delivered', () => {
   const answered = store.answer(id, { optionId: 'pg', text: 'go' });
   assert.equal(answered.state, 'answered');
   assert.deepEqual(answered.answer, {
-    optionId: 'pg', text: 'go', at: now(), revision: 1, delivery: 'pending', deliveryError: null, attempts: 0, retries: 0,
+    optionId: 'pg', text: 'go', answers: null, at: now(), revision: 1, delivery: 'pending', deliveryError: null, attempts: 0, retries: 0,
     attemptId: null, lastAttemptAt: null, retryAt: null, deliveredAt: null, deliveryMode: null,
   });
   assert.equal(answered.revision, 2);
