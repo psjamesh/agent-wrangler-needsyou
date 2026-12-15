@@ -30,3 +30,11 @@ test('the nudge and the skill say not to announce the queue', () => {
   assert.match(read('skills/needs-you/WRANGLER.md'), /don't tell them it is in their "Needs you" queue/);
   assert.match(read('skills/needs-you/SKILL.md'), /Don't say that you put it in their "Needs\nyou" queue/);
 });
+
+test('the nudge and the skill say when to bundle questions and when not to', () => {
+  assert.match(read('skills/needs-you/WRANGLER.md'), /To ask 2-4 independent decisions at once, pass them as `questions`/);
+  const skill = read('skills/needs-you/SKILL.md');
+  assert.match(skill, /## Several questions at once/);
+  assert.match(skill, /Bundle only questions whose answers don't affect each other/);
+  assert.match(skill, /Skipped: not answered\./);
+});

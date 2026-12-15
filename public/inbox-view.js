@@ -21,7 +21,7 @@ import {
   queueOrder, closedOrder, closedAt, closedLabel, FILTERS, itemLabel, itemIconKey, isAlarm, isUrgent, guidanceFor,
   terminalText, resolvedLabel, waitingLabel, ageLabel, sessionMeta, sessionName, spawnedByLabel, inboxOf, isUnread,
   isFailed, nextAfter, answerPayload, hasDone, donePayload, deliveryProblem, causeOf, sendingLabel, closeNoticeLabel,
-  displayOptions,
+  displayOptions, hasQuestions, questionCount, questionsPayload, questionAnswerLines,
 } from './inbox-model.js';
 
 export { queueOrder } from './inbox-model.js';
@@ -143,6 +143,9 @@ export function createInboxView(el, api, {
   const askedText = new Map();
   const changedUnder = new Set();
   const sending = new Map(); // id -> { stamp, state, timer, optionId }
+  // A request with questions: which step is showing and what was picked or
+  // skipped, per item. Notes live in `drafts` under noteKey.
+  const steps = new Map(); // id -> { step, picks: { qid: optionId }, skipped: { qid: true } }
 
   const byId = (id) => items.find((i) => i.id === id) || null;
   const selected = () => (selectedId ? order.find((i) => i.id === selectedId) || closed.find((i) => i.id === selectedId) || null : null);
@@ -266,7 +269,7 @@ export function createInboxView(el, api, {
   function renderDetailKey(item) {
     if (!item) return 'none';
     const s = inboxOf(graph)?.sessions?.[item.sessionId];
-    return JSON.stringify([isTwoPanes(), item.id, item.kind, item.source, item.title, item.body, item.options, item.allowFreeText,
+    return JSON.stringify([isTwoPanes(), item.id, item.kind, item.source, item.title, item.body, item.options, item.questions, stepsKey(item), item.allowFreeText,
       item.state, item.resolvedReason, item.answer, item.closeNotice, item.status, item.revision, changedUnder.has(item.id), item.blocking, item.urgency, s?.name, s?.taskName, sessionMeta(graph, item),
       isFailed(item) ? deliveryProblem(graph, item).text : null,
       spawnedByLabel(graph, item), confirming === item.id, sending.get(item.id)?.optionId ?? sending.has(item.id), terminal?.id === item.id]);
@@ -416,6 +419,7 @@ export function createInboxView(el, api, {
   // One click on an option answers, with any note typed below it. Send is for
   // an answer in the human's own words.
   function agentOpenActions(item) {
+    if (hasQuestions(item)) return questionSteps(item);
     const wrap = make('div', 'ibx-d-answer');
     const busy = sending.has(item.id);
     const changed = changedUnder.has(item.id);
@@ -484,13 +488,237 @@ export function createInboxView(el, api, {
     return wrap;
   }
 
+  // ── a request with questions ────────────────────────────────────────────
+  // One question at a time, then a review step that sends every answer at
+  // once. Clicking an option picks it and moves on; only Submit answers sends.
+  function noteKey(item, q) { return `${item.id}:q:${q.id}`; }
+
+  function stepsFor(item) {
+    let form = steps.get(item.id);
+    // Keyed by agent-chosen question ids, so no prototype: an id such as
+    // `constructor` must not read as already skipped or picked.
+    if (!form) steps.set(item.id, (form = { step: 0, picks: Object.create(null), skipped: Object.create(null) }));
+    for (const [qid, optionId] of Object.entries(form.picks)) {
+      const q = item.questions.find((x) => x.id === qid);
+      if (!q?.options.some((o) => o.id === optionId)) delete form.picks[qid];
+    }
+    for (const qid of Object.keys(form.skipped)) if (!item.questions.some((x) => x.id === qid)) delete form.skipped[qid];
+    form.step = Math.max(0, Math.min(form.step, item.questions.length));
+    return form;
+  }
+
+  function stepsKey(item) {
+    if (!hasQuestions(item) || item.state !== 'open') return null;
+    const form = stepsFor(item);
+    return [form.step, form.picks, form.skipped];
+  }
+
+  function answersFor(item) {
+    const form = stepsFor(item);
+    return item.questions.map((q) => {
+      if (form.skipped[q.id]) return { questionId: q.id, optionId: null, text: null };
+      const text = (drafts.get(noteKey(item, q)) || '').trim();
+      return { questionId: q.id, optionId: form.picks[q.id] ?? null, text: text || null };
+    });
+  }
+
+  // Whether the human has started on it: a pick, a skip or a note.
+  function startedAnswering(item) {
+    if (drafts.get(item.id)?.trim()) return true;
+    if (!hasQuestions(item)) return false;
+    const form = steps.get(item.id);
+    if (form && (form.step || Object.keys(form.picks).length || Object.keys(form.skipped).length)) return true;
+    return item.questions.some((q) => drafts.get(noteKey(item, q))?.trim());
+  }
+
+  function goToStep(item, step) {
+    const form = stepsFor(item);
+    form.step = Math.max(0, Math.min(step, item.questions.length));
+    renderDetail();
+    focusRole('step-title');
+  }
+
+  function pickOption(item, q, optionId) {
+    if (sending.has(item.id)) return;
+    const form = stepsFor(item);
+    form.picks[q.id] = optionId;
+    delete form.skipped[q.id];
+    goToStep(item, form.step + 1);
+  }
+
+  function skipQuestion(item, q) {
+    const form = stepsFor(item);
+    delete form.picks[q.id];
+    form.skipped[q.id] = true;
+    goToStep(item, form.step + 1);
+  }
+
+  function stepProgress(item, form, answers) {
+    const n = item.questions.length;
+    const review = form.step >= n;
+    const box = make('div', 'ibx-progress');
+    box.appendChild(make('span', 'ibx-progress-text', review ? `Review · ${questionCount(item)}` : `Question ${form.step + 1} of ${n}`));
+    const dots = make('ol', 'ibx-dots');
+    dots.setAttribute('aria-hidden', 'true');
+    item.questions.forEach((q, i) => {
+      const state = i === form.step ? 'ibx-dot-current' : answers[i].optionId || answers[i].text ? 'ibx-dot-answered' : form.skipped[q.id] ? 'ibx-dot-skipped' : '';
+      dots.appendChild(make('li', ['ibx-step-dot', state].filter(Boolean).join(' ')));
+    });
+    dots.appendChild(make('li', `ibx-step-dot ibx-dot-review${review ? ' ibx-dot-current' : ''}`));
+    box.appendChild(dots);
+    return box;
+  }
+
+  function stepTitle(text) {
+    const h = make('h4', 'ibx-q-title', text);
+    h.tabIndex = -1;
+    h.dataset.ibxRole = 'step-title';
+    return h;
+  }
+
+  function questionSteps(item) {
+    const wrap = make('div', 'ibx-d-answer ibx-steps');
+    const form = stepsFor(item);
+    const answers = answersFor(item);
+    if (changedUnder.has(item.id)) wrap.appendChild(make('p', 'ibx-changed', 'The agent changed this request after you started answering. Check your answers still fit before you send them.'));
+    wrap.appendChild(stepProgress(item, form, answers));
+    if (form.step >= item.questions.length) reviewStep(item, wrap, answers);
+    else questionStep(item, wrap, form);
+    return wrap;
+  }
+
+  function questionStep(item, wrap, form) {
+    const q = item.questions[form.step];
+    const busy = sending.has(item.id);
+    const section = make('section', 'ibx-step');
+    section.setAttribute('aria-label', `Question ${form.step + 1} of ${item.questions.length}`);
+    section.appendChild(stepTitle(q.title));
+    if (q.body) {
+      const body = make('div', 'ibx-body ibx-q-body chat-prose');
+      body.innerHTML = api.ui?.markdownPreview ? api.ui.markdownPreview(q.body) : '';
+      section.appendChild(body);
+    }
+    const picked = form.skipped[q.id] ? null : form.picks[q.id] ?? null;
+    const group = make('div', 'ibx-options');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', `Options for ${q.title}`);
+    displayOptions(q).forEach((opt, i) => {
+      const b = make('button', `ibx-option${opt.recommended ? ' ibx-option-recommended' : ''}${picked === opt.id ? ' ibx-chosen' : ''}`);
+      b.type = 'button';
+      b.disabled = busy;
+      b.dataset.ibxRole = `option-${i + 1}`;
+      b.dataset.optionId = opt.id;
+      b.setAttribute('aria-pressed', String(picked === opt.id));
+      b.appendChild(make('span', 'ibx-option-num', picked === opt.id ? '✓' : String(i + 1)));
+      b.appendChild(optionLabel(opt));
+      b.addEventListener('click', () => pickOption(item, q, opt.id));
+      group.appendChild(b);
+    });
+    section.appendChild(group);
+    const field = make('div', 'ibx-field');
+    const ta = make('textarea', 'ibx-text');
+    ta.id = `ibx-text-${item.id}-${q.id}`;
+    const label = make('label', 'ibx-text-label', picked ? 'Add a note (optional)' : 'Or answer in your own words');
+    label.htmlFor = ta.id;
+    ta.rows = 2;
+    ta.maxLength = 4000;
+    ta.disabled = busy;
+    ta.dataset.ibxRole = 'text';
+    ta.value = drafts.get(noteKey(item, q)) || '';
+    ta.addEventListener('input', () => {
+      drafts.set(noteKey(item, q), ta.value);
+      if (ta.value.trim() && form.skipped[q.id]) {
+        delete form.skipped[q.id];
+        detailEl.querySelector('.ibx-skipped')?.remove();
+      }
+    });
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); goToStep(item, form.step + 1); }
+    });
+    field.append(label, ta);
+    section.appendChild(field);
+    if (form.skipped[q.id]) section.appendChild(make('p', 'ibx-skipped', 'Skipped. Pick an option or write an answer to include it.'));
+    wrap.appendChild(section);
+    const last = form.step === item.questions.length - 1;
+    const actions = make('div', 'ibx-actions');
+    const back = button('ibx-step-back', '‹ Back', () => goToStep(item, form.step - 1), { disabled: form.step === 0 });
+    back.dataset.ibxRole = 'back';
+    const skip = button('ibx-step-skip', 'Skip question', () => skipQuestion(item, q), { disabled: busy });
+    skip.dataset.ibxRole = 'skip';
+    const next = button('ibx-primary ibx-step-next', last ? 'Review answers ›' : 'Next ›', () => goToStep(item, form.step + 1));
+    next.dataset.ibxRole = 'next';
+    actions.append(back, skip, next);
+    actions.appendChild(make('span', 'ibx-hint', '⌘/Ctrl+Enter moves on'));
+    dismissControls(item, actions);
+    wrap.appendChild(actions);
+  }
+
+  function reviewStep(item, wrap, answers) {
+    const busy = sending.has(item.id);
+    const section = make('section', 'ibx-step ibx-review');
+    section.setAttribute('aria-label', 'Review your answers');
+    section.appendChild(stepTitle('Review your answers'));
+    section.appendChild(questionsSummary(item, answers, { change: !busy }));
+    const any = answers.some((a) => a.optionId || a.text);
+    if (!any) section.appendChild(make('p', 'ibx-changed', 'Answer at least one question, or dismiss the request.'));
+    wrap.appendChild(section);
+    const actions = make('div', 'ibx-actions');
+    const back = button('ibx-step-back', '‹ Back', () => goToStep(item, item.questions.length - 1), { disabled: busy });
+    back.dataset.ibxRole = 'back';
+    const label = busy ? 'Sending…' : changedUnder.has(item.id) ? 'Submit anyway' : 'Submit answers';
+    const submit = button('ibx-primary ibx-submit', label, () => submitAnswers(item), { disabled: busy || !questionsPayload(item, answers) });
+    submit.dataset.ibxRole = 'submit';
+    actions.append(back, submit);
+    dismissControls(item, actions);
+    wrap.appendChild(actions);
+  }
+
+  // Each question with what was answered, or Skipped. `answers` is null for
+  // a request that closed unanswered.
+  function questionsSummary(item, answers, { change = false } = {}) {
+    const list = make('ol', 'ibx-summary');
+    list.setAttribute('aria-label', 'Answers');
+    item.questions.forEach((q, i) => {
+      const li = make('li', 'ibx-summary-item');
+      const head = make('div', 'ibx-summary-head');
+      head.appendChild(make('strong', 'ibx-summary-title', q.title));
+      if (change) {
+        const b = button('ibx-link ibx-summary-change', 'Change', () => goToStep(item, i));
+        b.setAttribute('aria-label', `Change answer to ${q.title}`);
+        head.appendChild(b);
+      }
+      li.appendChild(head);
+      if (answers) {
+        const lines = questionAnswerLines(q, answers.find((a) => a.questionId === q.id));
+        if (lines) for (const line of lines) li.appendChild(make('p', 'ibx-summary-line', line));
+        else li.appendChild(make('p', 'ibx-summary-line ibx-summary-skipped', 'Skipped'));
+      }
+      list.appendChild(li);
+    });
+    return list;
+  }
+
+  function submitAnswers(item) {
+    const current = answerable(item);
+    if (!current) return;
+    const payload = questionsPayload(current, answersFor(current));
+    if (!payload) return;
+    changedUnder.delete(item.id);
+    markSending(current);
+    api.send(payload);
+    renderDetail();
+  }
+
   // Only a failed delivery gets here; a sending or resolved item is read-only.
   function agentAnsweredActions(item) {
     const wrap = make('div', 'ibx-d-answered');
     const a = item.answer || {};
-    const opt = displayOptions(item).find((o) => o.id === a.optionId);
-    if (opt) wrap.appendChild(make('p', 'ibx-answer-choice', `You chose: ${opt.label}`));
-    if (a.text) wrap.appendChild(make('p', 'ibx-answer-note', `Note: ${a.text}`));
+    if (hasQuestions(item)) wrap.appendChild(questionsSummary(item, a.answers));
+    else {
+      const opt = displayOptions(item).find((o) => o.id === a.optionId);
+      if (opt) wrap.appendChild(make('p', 'ibx-answer-choice', `You chose: ${opt.label}`));
+      if (a.text) wrap.appendChild(make('p', 'ibx-answer-note', `Note: ${a.text}`));
+    }
     const problem = deliveryProblem(graph, item);
     wrap.appendChild(make('p', 'ibx-delivery ibx-delivery-failed', problem.text));
     const actions = make('div', 'ibx-actions');
@@ -511,6 +739,7 @@ export function createInboxView(el, api, {
   function readOnlyDetail(item) {
     const wrap = make('div', 'ibx-d-readonly');
     const a = item.answer || {};
+    if (hasQuestions(item)) wrap.appendChild(questionsSummary(item, a.answers));
     if (item.options.length) {
       const list = make('ul', 'ibx-ro-options');
       list.setAttribute('aria-label', 'Options');
@@ -560,7 +789,7 @@ export function createInboxView(el, api, {
 
   // The item as the latest graph has it, if it still asks what was shown: a
   // re-ask with the same content stays answerable, a changed one does not.
-  const asked = (item) => JSON.stringify([item.kind, item.title, item.body, item.options]);
+  const asked = (item) => JSON.stringify([item.kind, item.title, item.body, item.options, item.questions]);
   const answerable = (item) => {
     const current = byId(item.id);
     return current && current.source === 'agent' && current.state === 'open' && !sending.has(item.id)
@@ -700,6 +929,7 @@ export function createInboxView(el, api, {
     if (item.source === 'status') return pick('[data-ibx-role="primary"]');
     if (isFailed(item)) return pick('[data-ibx-role="primary"]') || pick('[data-ibx-role="dismiss"]');
     if (hasDone(item)) return pick('[data-ibx-role="done"]');
+    if (hasQuestions(item)) return pick('.ibx-option') || pick('[data-ibx-role="submit"]') || pick('[data-ibx-role="step-title"]');
     return pick('.ibx-option') || pick('[data-ibx-role="text"]') || pick('[data-ibx-role="send"]');
   }
 
@@ -811,7 +1041,10 @@ export function createInboxView(el, api, {
   function focusOption(n) {
     const item = selected();
     if (!item || item.source !== 'agent' || item.state !== 'open' || sending.has(item.id)) return false;
-    if (!displayOptions(item)[n - 1]) return false;
+    if (hasQuestions(item)) {
+      const q = item.questions[stepsFor(item).step];
+      if (!q || !displayOptions(q)[n - 1]) return false;
+    } else if (!displayOptions(item)[n - 1]) return false;
     if (!detailOpen) { detailOpen = true; render(); }
     focusRole(`option-${n}`);
     return true;
@@ -928,9 +1161,9 @@ export function createInboxView(el, api, {
     graph = nextGraph;
     items = inboxOf(graph)?.items ?? [];
     for (const i of items) {
-      const said = JSON.stringify([i.title, i.body, i.options]);
+      const said = JSON.stringify([i.title, i.body, i.options, i.questions]);
       const was = askedText.get(i.id);
-      if (was !== undefined && was !== said && drafts.get(i.id)?.trim()) changedUnder.add(i.id);
+      if (was !== undefined && was !== said && startedAnswering(i)) changedUnder.add(i.id);
       askedText.set(i.id, said);
     }
     const hadFocus = root.contains(doc.activeElement);

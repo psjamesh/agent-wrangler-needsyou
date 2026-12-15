@@ -189,6 +189,28 @@
 .ibx-answer-choice, .ibx-answer-note { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .ibx-delivery { margin: 0; font-size: 12px; color: var(--fg-muted); }
 
+/* A request with questions: one step at a time, then a review (Hive's card). */
+.ibx-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ibx-progress-text { font-size: 12px; color: var(--fg-muted); }
+.ibx-dots { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.ibx-step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-muted); }
+.ibx-step-dot.ibx-dot-answered { background: color-mix(in srgb, var(--accent) 55%, var(--border-muted)); }
+.ibx-step-dot.ibx-dot-skipped { background: transparent; box-shadow: inset 0 0 0 1px var(--fg-muted); }
+.ibx-step-dot.ibx-dot-current { background: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.ibx-step-dot.ibx-dot-review { border-radius: 2px; }
+.ibx-step { display: flex; flex-direction: column; gap: 10px; }
+.ibx-q-title { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ibx-q-title:focus { outline: none; }
+.ibx-q-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.ibx-skipped { margin: 0; font-size: 12px; color: var(--fg-muted); }
+.ibx-summary { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.ibx-summary-item { font-size: 13px; }
+.ibx-summary-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.ibx-summary-title { font-weight: 600; overflow-wrap: anywhere; }
+.ibx-summary-change { font-size: 12px; }
+.ibx-summary-line { margin: 2px 0 0; overflow-wrap: anywhere; }
+.ibx-summary-skipped { color: var(--fg-muted); }
+
 /* Read-only view of a resolved item (F15). */
 .ibx-d-readonly { display: flex; flex-direction: column; gap: 12px; }
 .ibx-ro-options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

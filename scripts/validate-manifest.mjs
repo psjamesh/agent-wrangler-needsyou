@@ -160,6 +160,15 @@ try {
     ask({ expires_in_minutes: 10081 }),
     ask({ urgency: 'low' }),
   ]) assert.equal(schema.safeParse(bad).success, false, JSON.stringify(bad).slice(0, 80));
+  const q = (id, extra = {}) => ({ id, title: `Question ${id}?`, options: [{ label: 'Yes (Recommended)' }, { label: 'No' }], ...extra });
+  assert.equal(schema.safeParse(ask({ questions: [q('a'), q('b', { body: 'why' })] })).success, true);
+  for (const bad of [
+    ask({ questions: [q('a')] }),
+    ask({ questions: [q('A'), q('b')] }),
+    ask({ questions: [q('a'), { ...q('b'), extra: 1 }] }),
+    ask({ questions: ['a', 'b', 'c', 'd', 'e'].map((id) => q(id)) }),
+    ask({ questions: [q('a', { title: 'x'.repeat(201) }), q('b')] }),
+  ]) assert.equal(schema.safeParse(bad).success, false, JSON.stringify(bad).slice(0, 80));
   const withdrawSchema = z.object(schemas[1]);
   assert.equal(withdrawSchema.safeParse({ id: 'ibx_1', reason: 'User answered in chat' }).success, true);
   for (const bad of [{ id: 'ibx_1' }, { id: 'ibx_1', reason: '' }, { id: 'ibx_1', reason: 'x'.repeat(201) }]) {
@@ -199,6 +208,15 @@ try {
   const id = good.structuredContent?.id;
   if (!good.isError && /^ibx_/.test(id ?? '') && store.get(id)?.state === 'open') ok(`MCP tools/call request_human_input (valid) → ${JSON.stringify(good.structuredContent)}`);
   else fail(`a valid request_human_input failed: ${JSON.stringify(good).slice(0, 300)}`);
+
+  const multi = await human.c.callTool({ name: 'request_human_input', arguments: { kind: 'decision', title: 'Validate: two questions', questions: [
+    { id: 'first', title: 'First?', options: [{ label: 'Yes (Recommended)' }, { label: 'No' }] },
+    { id: 'second', title: 'Second?', options: [{ label: 'Now (Recommended)' }, { label: 'Later' }] },
+  ] } });
+  const multiItem = store.get(multi.structuredContent?.id);
+  if (!multi.isError && multiItem?.questions?.length === 2 && multiItem.options.length === 0) ok('MCP tools/call request_human_input with questions → 2 questions, no top-level options');
+  else fail(`request_human_input with questions failed: ${JSON.stringify(multi).slice(0, 300)}`);
+  store.resolve(multiItem.id, 'withdrawn', { note: 'validate-manifest' });
 
   // Refused by the SDK's schema check or by the
   // tool's own validation; either way an error result and no new item.

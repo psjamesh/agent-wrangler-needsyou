@@ -6,13 +6,35 @@
 // `[Needs you]` prefix, so this format is a contract: change it in §6 first.
 export function answerText(item) {
   const lines = [`[Needs you] The human answered your request "${item.title}" (${item.id}).`];
-  const { optionId, text } = item.answer ?? {};
+  const { optionId, text, answers } = item.answer ?? {};
+  if (item.questions?.length && answers) {
+    lines.push(...questionAnswerLines(item, answers));
+    if (item.questions.some((q) => !answered(answers.find((a) => a.questionId === q.id)))) {
+      lines.push('Skipped questions were not answered; ask again later only if you still need them.');
+    }
+    return lines.join('\n');
+  }
   if (optionId) {
     const option = item.options.find((o) => o.id === optionId);
     lines.push(`Choice: ${option ? option.label : optionId} (${optionId})`);
   }
   if (text) lines.push(`Note: ${text}`);
   return lines.join('\n');
+}
+
+const answered = (a) => Boolean(a?.optionId || a?.text);
+
+// One numbered block per question, in the request's order, as Hive words it.
+function questionAnswerLines(item, answers) {
+  return item.questions.flatMap((q, i) => {
+    const a = answers.find((x) => x.questionId === q.id) ?? {};
+    const option = a.optionId ? q.options.find((o) => o.id === a.optionId) : null;
+    let said;
+    if (a.optionId) said = [`Choice: ${option ? option.label : a.optionId} (${a.optionId})`, ...(a.text ? [`Note: ${a.text}`] : [])];
+    else if (a.text) said = [`Answer: ${a.text}`];
+    else said = ['Skipped: not answered.'];
+    return [`${i + 1}. ${q.title} [${q.id}]`, ...said.map((l) => `   ${l}`)];
+  });
 }
 
 // Why a request closed, as the closure notice says it (contracts §6).

@@ -24,7 +24,7 @@
         "maxLength": 8000
       },
       "options": {
-        "description": "2-4 suggested choices where there is one. The human can always answer with text instead.",
+        "description": "2-4 suggested choices where there is one. The human can always answer with text instead. Not with questions.",
         "maxItems": 6,
         "type": "array",
         "items": {
@@ -50,6 +50,68 @@
           "required": [
             "label"
           ]
+        }
+      },
+      "questions": {
+        "description": "2-4 independent decisions answered one at a time in one card; the human may skip any. Not with top-level options or kind approval. title names the set and body gives the shared context.",
+        "minItems": 2,
+        "maxItems": 4,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+              "description": "A short lowercase slug (a-z, 0-9, -), unique in this request."
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The one decision this question asks."
+            },
+            "body": {
+              "description": "Markdown: context for this question only.",
+              "type": "string",
+              "maxLength": 4000
+            },
+            "options": {
+              "maxItems": 6,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "A short lowercase slug (a-z, 0-9, -). Derived from the label when omitted.",
+                    "type": "string",
+                    "maxLength": 32
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "description": "What the human clicks, e.g. \"Migrate behind a copy\". Put your recommended option first and end its label with (Recommended): the board highlights it and the human can answer with one click."
+                  },
+                  "description": {
+                    "description": "One line on what this option means or costs.",
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "label"
+                ]
+              },
+              "description": "2-6 choices for this question; exactly one label ends with (Recommended)."
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "options"
+          ],
+          "additionalProperties": false
         }
       },
       "allow_free_text": {

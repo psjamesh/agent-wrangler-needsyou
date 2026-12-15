@@ -202,3 +202,18 @@ test('an old toast callback answers nothing once its request moved on', async ()
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(sent, [], 'the replaced toast token is ignored');
 });
+
+test('a request with questions toasts its count and only View request, which opens it', async () => {
+  const questions = [
+    { id: 'docs', title: 'Docs first?', options: [{ id: 'y', label: 'Yes (Recommended)' }, { id: 'n', label: 'No' }] },
+    { id: 'tag', title: 'Tag it?', options: [{ id: 'y', label: 'Yes (Recommended)' }, { id: 'n', label: 'No' }] },
+  ];
+  const h = harness();
+  h.toasts.update({ inbox: { items: [req({ questions })], sessions: { s: { name: 'n'.repeat(100), taskName: 't'.repeat(100) } } } });
+  const [toast] = h.notifications;
+  assert.deepEqual(toast.actions, [{ id: 'view', label: 'View request', primary: true }]);
+  assert.match(toast.body, /^2 questions · n+… · t+…$/);
+  assert.ok(toast.body.length <= 80, toast.body);
+  await h.click('r1', 'view');
+  assert.deepEqual([h.opened, h.sent], [['r1'], []]);
+});

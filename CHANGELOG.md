@@ -29,6 +29,17 @@
   highlighted, tagged and listed first on the card and the toast. The
   `request_human_input` schema and the skill ask agents to mark their
   recommendation this way.
+- **Several questions in one request.** `request_human_input` takes
+  `questions`: 2-4 independent decisions, each with its own id, title,
+  optional body and 2-6 options with exactly one "(Recommended)", validated as
+  Hive's `hive_request_input` does. The card shows one question at a time,
+  with the recommended option first; a click picks and moves on, any question
+  can be skipped, and a review step sends every answer at once. The agent
+  gets one `[Needs you]` message with a numbered answer per question, skips
+  included, through the same delivery receipts and retries as any answer.
+  `list_my_human_requests` returns each answer. The toast for such a request
+  shows how many questions it has and opens it. The skill says when to bundle
+  questions and when to ask them separately.
 
 ### Changed
 

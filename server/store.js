@@ -7,8 +7,8 @@ export const DEFAULT_MAX_OPEN_PER_SESSION = 5;
 const FILE_VERSION = 1;
 
 // Fields a caller may hand create(); the rest of an Item is the store's to set.
-const CREATE_FIELDS = ['source', 'kind', 'sessionId', 'taskId', 'title', 'body', 'options', 'allowFreeText', 'blocking', 'urgency', 'dedupeKey', 'expiresAt', 'status'];
-const UPDATE_FIELDS = ['title', 'body', 'options', 'allowFreeText', 'blocking', 'urgency', 'expiresAt', 'status'];
+const CREATE_FIELDS = ['source', 'kind', 'sessionId', 'taskId', 'title', 'body', 'options', 'questions', 'allowFreeText', 'blocking', 'urgency', 'dedupeKey', 'expiresAt', 'status'];
+const UPDATE_FIELDS = ['title', 'body', 'options', 'questions', 'allowFreeText', 'blocking', 'urgency', 'expiresAt', 'status'];
 const AGENT_UPDATE_FIELDS = UPDATE_FIELDS.filter((k) => k !== 'status');
 const STATUS_UPDATE_FIELDS = ['title', 'body', 'urgency', 'status'];
 
@@ -210,12 +210,12 @@ export class InboxStore {
 
   // `revision`, when given, is the one the human saw: an answer to a request
   // the agent has since changed is refused, never applied to the new text.
-  answer(id, { optionId, text, revision } = {}) {
+  answer(id, { optionId, text, answers, revision } = {}) {
     const item = this._find(id);
     if (item.source !== 'agent') throw new Error('only an agent request can be answered');
     if (item.state !== 'open') throw new Error(`this request is ${item.state}, not open`);
     if (revision !== undefined && revision !== null && revision !== item.revision) throw new Error(CHANGED);
-    const a = validateAnswer(item, { optionId, text });
+    const a = validateAnswer(item, { optionId, text, answers });
     const t = this.now();
     item.state = 'answered';
     item.answer = { ...a, at: t, revision: item.revision, ...normaliseReceipt() };

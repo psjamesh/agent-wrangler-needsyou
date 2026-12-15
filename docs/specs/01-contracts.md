@@ -65,6 +65,13 @@ type ResolvedReason =
   | 'expired';            // agent item past expiresAt
 
 interface Option { id: string; label: string; description?: string }  // id: /^[a-z0-9][a-z0-9-]{0,31}$/
+interface Question {       // one independent decision in a request with several
+  id: string;              // /^[a-z0-9][a-z0-9-]{0,31}$/, unique in the request
+  title: string;           // 1..200 chars, single line
+  body?: string;           // markdown, ≤4000 chars
+  options: Option[];       // 2..6, exactly one label ending "(Recommended)" when asked
+}
+interface QuestionAnswer { questionId: string; optionId: string | null; text: string | null }  // both null: skipped
 
 interface Item {
   id: string;               // 'ibx_' + 12 random hex
@@ -74,7 +81,8 @@ interface Item {
   taskId: string | null;
   title: string;            // 1..120 chars, single line
   body: string;             // markdown, 0..8000 chars
-  options: Option[];        // 0..6; agent items only
+  options: Option[];        // 0..6; agent items only; empty when questions is not
+  questions: Question[];    // 0, or 2..4 when asked; agent items only; never with options
   allowFreeText: boolean;   // always true after creation or normalization, including saved false values
   blocking: boolean;        // agent: default true; status: true
   urgency: 'normal' | 'high';
@@ -90,6 +98,8 @@ interface Item {
                             // missing in older files reads as 1
   answer: null | Receipt & {
     optionId: string | null; text: string | null; at: number;
+    answers: QuestionAnswer[] | null;  // a request with questions: one per question, in order;
+                                       // optionId and text are then null
     revision: number | null;  // the item revision the human answered
   };
   closeNotice: null | Receipt;  // resolved agent items closed unanswered as `expired` or
@@ -138,10 +148,10 @@ class InboxStore {
   findOpenByDedupe(dedupeKey): Item | null
   create(fields): Item                                   // fields per §2 minus id/state/timestamps/readAt/answer/resolvedReason
   update(id, patch): Item                                // open items only; in place; keeps id and readAt
-                                                         // patch ⊆ { title, body, options, allowFreeText, blocking,
-                                                         //   urgency, expiresAt, status }, all validated as in create
+                                                         // patch ⊆ { title, body, options, questions, allowFreeText,
+                                                         //   blocking, urgency, expiresAt, status }, all validated as in create
   markRead(ids: string[]): number
-  answer(id, { optionId?, text?, revision? }): Item      // open -> answered, delivery 'pending'; a revision
+  answer(id, { optionId?, text?, answers?, revision? }): Item   // open -> answered, delivery 'pending'; a revision
                                                          //   other than the item's throws CHANGED
   beginDelivery(id, channel = 'answer' | 'closeNotice'): string | null   // -> attempt id; persisted 'sending';
                                                          //   null if nothing to send or already sending
@@ -208,7 +218,7 @@ Handlers are `{ type, handler(msg, host, reply) }`. Each mutation ends with
 | --- | --- | --- | --- |
 | `inbox-mark-read` | `{ ids: string[] }` (≤200) | WS-1 `handlers/read.js` | `store.markRead` |
 | `inbox-dismiss` | `{ id }` | WS-1 `handlers/read.js` | `resolve(id,'dismissed')`; a status item stays dismissed for that episode only; an unanswered agent request sends its closure notice (§6) |
-| `inbox-answer` | `{ id, revision?, optionId?, text? (≤4000) }` | WS-2 `handlers/answer.js` | `store.answer`, then `deliverAnswer` (§6). With `revision`, refused if the request changed since |
+| `inbox-answer` | `{ id, revision?, optionId?, text? (≤4000) }` or, for a request with questions, `{ id, revision?, answers: QuestionAnswer[] }` | WS-2 `handlers/answer.js` | `store.answer`, then `deliverAnswer` (§6). With `revision`, refused if the request changed since. `answers` lists the questions answered, in any order; a missing one is skipped, and at least one must be answered |
 | `inbox-retry` | `{ id, confirm? }` | WS-2 `handlers/answer.js` | re-deliver an `answered` item that is `failed`, `uncertain` (needs `confirm: true`) or waiting to retry |
 | `inbox-set-can-ask` | `{ sessionId, allowed: boolean \| null }` | WS-2 `handlers/answer.js` | `setCanAskOverride`; `null` restores the default |
 | `inbox-observe` | `{ sessions: ObservedSession[], complete: true }` | WS-3 `handlers/observe.js` | `reconcile(store, sessions, { settings, now })` → `{ opened, updated, resolved }` |
@@ -252,6 +262,17 @@ Answer text:
 [Needs you] The human answered your request "<title>" (<item id>).
 Choice: <option label> (<option id>)        ← omitted when no option
 Note: <free text>                           ← omitted when empty
+```
+
+For a request with questions, the first line is the same, then one numbered block per question in
+the request's order (Hive's wording), and a last line when any was skipped:
+
+```
+1. <question title> [<question id>]
+   Choice: <option label> (<option id>)     ← or "Answer: <text>" with no option,
+   Note: <free text>                        ←    or "Skipped: not answered."
+2. …
+Skipped questions were not answered; ask again later only if you still need them.
 ```
 
 An agent request closed without an answer as `expired` (the expiry sweep) or `dismissed` (the

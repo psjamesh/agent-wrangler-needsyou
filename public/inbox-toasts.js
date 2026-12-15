@@ -1,4 +1,4 @@
-import { inboxOf, needsAction, sessionName, displayOptions, answerPayload } from './inbox-model.js';
+import { inboxOf, needsAction, sessionName, displayOptions, answerPayload, hasQuestions, questionCount } from './inbox-model.js';
 
 function shortLine(value, max) {
   const text = String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -11,17 +11,20 @@ function shortLine(value, max) {
 }
 
 function toastBody(graph, item) {
+  const prefix = hasQuestions(item) ? `${questionCount(item)} · ` : '';
+  const room = 80 - prefix.length;
   const name = sessionName(graph, item.sessionId);
-  const task = shortLine(inboxOf(graph)?.sessions?.[item.sessionId]?.taskName, 60);
-  return task ? `${shortLine(name, 80 - task.length - 3)} · ${task}` : shortLine(name, 80);
+  const task = shortLine(inboxOf(graph)?.sessions?.[item.sessionId]?.taskName, prefix ? 40 : 60);
+  return prefix + (task ? `${shortLine(name, room - task.length - 3)} · ${task}` : shortLine(name, room));
 }
 
 // Core shows at most three toast actions, so option buttons go on a toast
-// only when every option fits beside View request.
+// only when every option fits beside View request. A request with questions
+// is answered step by step on its card, so its toast only opens it.
 const MAX_TOAST_OPTIONS = 2;
 
 function toastActions(item) {
-  const options = displayOptions(item);
+  const options = hasQuestions(item) ? [] : displayOptions(item);
   if (!options.length || options.length > MAX_TOAST_OPTIONS) return [{ id: 'view', label: 'View request', primary: true }];
   const recommended = options.some((o) => o.recommended);
   return [

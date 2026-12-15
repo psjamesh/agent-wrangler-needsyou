@@ -25,8 +25,9 @@ export const answerHandler = {
     if (item.state !== 'open') throw new Error(`this request is ${item.state}, not open`);
     const { revision } = msg;
     if (revision !== undefined && revision !== null && !Number.isInteger(revision)) throw new Error('revision must be a whole number');
-    // store.answer checks the revision, the option, a nonempty answer and text length.
-    store.answer(id, { optionId: msg.optionId, text: msg.text, revision });
+    if (msg.answers !== undefined && msg.answers !== null && !Array.isArray(msg.answers)) throw new Error('answers must be a list');
+    // store.answer checks the revision, the options, a nonempty answer and text length.
+    store.answer(id, { optionId: msg.optionId, text: msg.text, answers: msg.answers ?? undefined, revision });
     try {
       await deliverAnswer(host, store, id, { ready: (i) => i.answer.delivery === 'pending' && i.answer.attempts === 0 });
     } finally {

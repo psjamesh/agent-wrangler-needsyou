@@ -13,7 +13,7 @@ answer comes back into your prompt.
 Three tools, none with a session parameter (they always act for the session you
 are running in):
 
-- `request_human_input({ kind, title, body?, options?, allow_free_text?, blocking?, urgency?, dedupe_key?, expires_in_minutes? })`
+- `request_human_input({ kind, title, body?, options?, questions?, allow_free_text?, blocking?, urgency?, dedupe_key?, expires_in_minutes? })`
   queues a request and returns its `id`
 - `withdraw_human_request({ id, reason })` takes back a request that no longer needs the human.
   `reason` is one short sentence the human sees on the closed request
@@ -60,42 +60,79 @@ question in chat. That includes:
 - a "Decisions for you", "Open questions" or "Next steps (pick one)" section
 - "Should I commit / push / spawn the workers / proceed?"
 
-Keep the chat text too (see "Always say it in chat too"). Make one request per distinct decision (up to the per-session limit, five unless the human changed it), or one
-request with a free-text box when the questions are closely related. Use
-`blocking: true` (the default), because you are ending your turn.
+Keep the chat text too (see "Always say it in chat too"). Ask one decision per
+request, or put 2-4 independent decisions in one request as `questions` (see
+"Several questions at once"). Use `blocking: true` (the default), because you
+are ending your turn.
 
 **Worked example.** An orchestrator finishes writing specs and is about to end
 its turn with:
 
-> Decisions for you: spawn WS-1 now? Commit the specs first?
+> Decisions for you: commit the specs first? Which license for the new package?
+> Then spawn WS-1?
 
-Before ending the turn it makes two calls:
+The first two don't depend on each other, so it bundles them. Spawning WS-1
+depends on the commit (workers cut their worktrees from main), so that waits
+for the answer. Before ending the turn it makes one call:
 
 ```
 request_human_input({
   kind: "decision",
-  title: "Commit the specs before spawning workers?",
-  body: "The specs in docs/specs/ are uncommitted. Workers cut their worktrees from main, so they won't see uncommitted specs.\n\n**Recommendation:** commit first.",
-  options: [{ id: "commit", label: "Commit first (Recommended)" }, { id: "skip", label: "Don't commit yet" }],
-  dedupe_key: "commit-specs"
-})
-request_human_input({
-  kind: "decision",
-  title: "Spawn the WS-1 worker now?",
-  body: "WS-1 has no dependencies and blocks WS-2..5.\n\n**Recommendation:** yes, right after the commit.",
-  options: [{ id: "yes", label: "Spawn WS-1 now (Recommended)" }, { id: "wait", label: "Wait" }],
-  dedupe_key: "spawn-ws1"
+  title: "Two decisions before the workers start",
+  body: "The specs in docs/specs/ are written and the package skeleton is ready.",
+  questions: [
+    {
+      id: "commit",
+      title: "Commit the specs before spawning workers?",
+      body: "They are uncommitted. Workers cut their worktrees from main, so they won't see uncommitted specs.",
+      options: [{ id: "commit", label: "Commit first (Recommended)" }, { id: "skip", label: "Don't commit yet" }]
+    },
+    {
+      id: "license",
+      title: "Which license for the new package?",
+      options: [{ id: "mit", label: "MIT (Recommended)", description: "Matches the other packages" }, { id: "apache", label: "Apache-2.0" }]
+    }
+  ],
+  dedupe_key: "before-workers"
 })
 ```
 
-Then it writes the same two questions in chat and ends its turn.
+Then it writes the same two questions in chat and ends its turn. When the
+answer arrives it asks about spawning WS-1, if it still needs to.
 
+## Several questions at once
+
+Pass `questions` instead of `options` when you have **2-4 independent
+decisions** that you would otherwise ask one after another. The human answers
+them one at a time in a single card, can skip any, and submits once; you get
+every answer in one message.
+
+Bundle only questions whose answers don't affect each other. Don't bundle when:
+
+- one answer changes what another question asks or offers ("Which database?"
+  then "Which migration tool?"). Ask the first, and the second once it's answered.
+- it is an approval: an approval is one yes-or-no, so `kind: "approval"`
+  refuses `questions`.
+- there is only one decision: use `options`.
+- you have more than four: ask the four that matter most now.
+
+Each question has:
+
+- **id:** a short lowercase slug, unique in the request (`license`)
+- **title:** one line naming that one decision
+- **body:** optional markdown with context for that question only. Put context
+  shared by all of them in the request's `body`, and name the set in its `title`.
+- **options:** 2-6 choices, exactly one ending `(Recommended)`, listed first
+
+A request with `questions` has no top-level `options`.
+
+## How to write a request
 ## How to write a request
 
 - **title:** one line naming the decision or action ("Migrate users in place or behind a copy?")
 - **body:** markdown with the context the human needs to answer without opening your
   terminal, the trade-offs, and **your recommendation**
-- **options:** 2-4 short labels when there is a choice. Put your recommended
+- **options:** 2-4 short labels when there is one choice. Put your recommended
   option first and end its label with `(Recommended)`: the board highlights it,
   and the human answers with one click on the card or, with two options or
   fewer, on the toast. Every request accepts standalone text instead, or an
@@ -118,6 +155,22 @@ The answer arrives as a message that starts with `[Needs you]`:
 Choice: Spawn WS-1 now (yes)
 Note: and tell it to commit often
 ```
+
+A request with `questions` gets one numbered block per question, in your
+order, with its id:
+
+```
+[Needs you] The human answered your request "Two decisions before the workers start" (ibx_8c2e4a1f0b3d).
+1. Commit the specs before spawning workers? [commit]
+   Choice: Commit first (Recommended) (commit)
+2. Which license for the new package? [license]
+   Skipped: not answered.
+Skipped questions were not answered; ask again later only if you still need them.
+```
+
+`Answer:` instead of `Choice:` is the human's own words with no option. A
+skipped question is no decision: carry on without it if you can, and ask it
+again later only if you still need it.
 
 Treat it as the human's answer to that request id, and continue. The `Choice`
 or `Note` line is left out when the human gave none. A `Note` without a
@@ -142,7 +195,9 @@ otherwise ask again, with more context if that might help.
 
 If you think you missed an answer (after a restart or a compaction), call
 `list_my_human_requests`. An answer it lists counts as received, so the human
-is not asked to send it again.
+is not asked to send it again. For a request with questions it lists the
+questions and an `answers` entry for each, with `optionId` and `text` both
+null for one the human skipped.
 
 ## If you get the answer some other way
 
@@ -196,7 +251,8 @@ Sessions you launch (with `spawn_session` or a workflow) can't ask the human.
 Their questions come to **you** by mail.
 
 - Answer what you can yourself.
-- For anything only the human can decide, raise one `request_human_input`
-  yourself, combining related questions from your workers.
+- For anything only the human can decide, raise `request_human_input`
+  yourself. Put independent questions from your workers in one request's
+  `questions`.
 - Never tell the human that a worker will ask them directly. Say that its
   questions come to you.

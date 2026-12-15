@@ -20,7 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { CARD_TITLE, TOAST_TITLE } from './fixtures.mjs';
+import { CARD_TITLE, TOAST_TITLE, MULTI_TITLE } from './fixtures.mjs';
 
 const [portArg, outArg] = process.argv.slice(2);
 const port = Number(portArg);
@@ -43,7 +43,7 @@ const NEEDS = {
   'e2e-apierr': { waitingFor: 'API Error: 401 invalid x-api-key', waitingReason: 'api-error-blocking' },
 };
 const STATUS = new Map(); // sessionId -> { status, waitingFor, waitingReason }
-const HIDDEN = new Set([CARD_TITLE, TOAST_TITLE]); // request titles kept out of the browser's graph
+const HIDDEN = new Set([CARD_TITLE, TOAST_TITLE, MULTI_TITLE]); // request titles kept out of the browser's graph
 
 const failures = [];
 const notes = [];
@@ -338,6 +338,53 @@ try {
     const answered = await page.locator('.ibx-row', { hasText: 'spike notes' }).first().locator('.ibx-tag-failed').textContent().catch(() => '');
     expect(answered?.trim() === 'Not delivered', 'the toast click answered (core refused the archived card)');
   }
+  // ── 5c. Several questions in one card, again on the archived card ────────
+  // Its toast only opens it. Each step picks or skips, and Submit answers
+  // sends them all at once (core refuses the archived card).
+  HIDDEN.delete(MULTI_TITLE);
+  await refresh();
+  {
+    const toast = page.locator('.toast', { hasText: 'Three decisions' }).first();
+    await toast.waitFor({ timeout: 15_000 }).catch(() => {});
+    const labels = (await toast.locator('.toast-action:not(.toast-more)').allTextContents()).map((t) => t.trim());
+    expect(labels.join('|') === 'View request', `a request with questions toasts View request only (${labels.join('|')})`);
+    expect(((await toast.textContent().catch(() => '')) ?? '').includes('3 questions · '), 'its toast says how many questions');
+    await toast.screenshot({ path: path.join(out, 'toast-questions.png') }).catch(() => {});
+    await shot(page, 'toast-questions', { note: 'a request with questions: the toast counts them and offers View request' });
+    await toast.locator('.toast-action', { hasText: 'View request' }).click();
+    await page.waitForTimeout(800);
+    const card = page.locator('.ibx-detail-pane .ibx-detail');
+    const progress = async () => (await page.locator('.ibx-progress-text').textContent().catch(() => ''))?.trim();
+    expect(await progress() === 'Question 1 of 3', `View request opens the first question (${await progress()})`);
+    const ids = await page.locator('.ibx-detail-pane .ibx-option').evaluateAll((els) => els.map((e) => e.dataset.optionId));
+    expect(ids[0] === 'flag', `the recommended option leads the step (${ids.join(',')})`);
+    await page.mouse.move(0, 0);
+    await card.screenshot({ path: path.join(out, 'card-questions-step1.png') }).catch(() => {});
+    await shot(page, 'questions-step-1', { note: 'question 1 of 3: its body, the recommended option first and tagged, a note box, Back/Skip/Next' });
+    await page.locator('.ibx-detail-pane .ibx-option[data-option-id="flag"]').click();
+    await page.waitForTimeout(200);
+    expect(await progress() === 'Question 2 of 3', 'a click picks and moves on');
+    await page.locator('.ibx-detail-pane .ibx-text').fill('Start at 60, then measure.');
+    await page.locator('.ibx-detail-pane .ibx-option[data-option-id="ttl-60"]').click();
+    await page.waitForTimeout(200);
+    await shot(page, 'questions-step-3', { note: 'question 3 of 3, two answered (filled dots)' });
+    await card.screenshot({ path: path.join(out, 'card-questions-step3.png') }).catch(() => {});
+    await page.locator('.ibx-detail-pane .ibx-step-skip').click();
+    await page.waitForTimeout(200);
+    expect(/^Review/.test(await progress()), 'skipping the last question goes to the review');
+    await page.mouse.move(0, 0);
+    await card.screenshot({ path: path.join(out, 'card-questions-review.png') }).catch(() => {});
+    await shot(page, 'questions-review', { note: 'review: each answer or Skipped, with Change, then Submit answers' });
+    await page.locator('.ibx-detail-pane .ibx-submit').click();
+    await page.waitForTimeout(1500);
+    const failed = await rowTitled(page, 'Three decisions').locator('.ibx-tag-failed').textContent().catch(() => '');
+    expect(failed?.trim() === 'Not delivered', 'Submit answers sent every answer at once (core refused the archived card)');
+    await rowTitled(page, 'Three decisions').click();
+    await page.waitForTimeout(300);
+    await card.screenshot({ path: path.join(out, 'card-questions-answered.png') }).catch(() => {});
+    await shot(page, 'questions-answered', { note: 'the sent answers, one per question, with the refused delivery and Retry' });
+  }
+
   const after = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   after.extensionSettings.needsyou.toastNotifications = false;
   fs.writeFileSync(configPath, JSON.stringify(after, null, 2));
@@ -422,7 +469,7 @@ try {
   await rowTitled(page, 'API error').click().catch(() => {});
   await page.waitForTimeout(300);
   await shot(page, 'light-api-error', { note: 'light: high-urgency status item' });
-  await rowTitled(page, 'caching spike').click().catch(() => {});
+  await rowTitled(page, 'Delete the caching spike').click().catch(() => {});
   await page.waitForTimeout(300);
   await shot(page, 'light-failed-delivery', { note: 'light: the failed delivery, its tag and the archived session named' });
   await showFilter(page, 'closed');
