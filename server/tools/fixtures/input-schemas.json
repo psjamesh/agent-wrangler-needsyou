@@ -39,7 +39,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 80,
-              "description": "What the human clicks, e.g. \"Migrate behind a copy\"."
+              "description": "What the human clicks, e.g. \"Migrate behind a copy\". Put your recommended option first and end its label with (Recommended): the board highlights it and the human can answer with one click."
             },
             "description": {
               "description": "One line on what this option means or costs.",

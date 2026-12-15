@@ -89,9 +89,12 @@ Switching Chat → Terminal inside the automatic embed can still restore your
 earlier saved tab when closed. Keyboard focus stays put on the initial automatic mount; the host can focus the
 terminal again if it reconnects.
 
-Every agent request lets you answer in your own words instead of selecting
-an offered option. You can also add an optional note to your choice. Click
-the selected option again to deselect it while keeping your draft.
+One click on an option answers the request. To send a note with your choice,
+type it in the box first, then click the option. To answer in your own words
+instead, type in the box and press **Send**. An option whose label ends
+"(Recommended)" is highlighted, marked **Recommended** and listed first. While
+an answer is sending, the options are disabled, so a second click does
+nothing; a request that has since closed or changed is not answered.
 
 ## How to work through the list
 
@@ -102,7 +105,7 @@ Use these keys in the **Needs you** view:
 | `n` | Go to the first open item in your chosen grouping and order. If you are on it already, go to the second item |
 | `j` or `↓` | Go down the list |
 | `k` or `↑` | Go up the list |
-| `1` to `6` | Choose an option. Then press `Enter` to send it |
+| `1` to `6` | Move to that option. Then press `Enter` to answer with it |
 | `Enter` | Open the selected item |
 | `⌘ Enter` or `Ctrl Enter` | Send, when you type a note |
 | `Esc` | Leave the note, or close the item |
@@ -115,9 +118,9 @@ automatically. If Agent Wrangler cannot tell whether the answer arrived (it
 restarted mid-send, or the session did not confirm it), the item says so and
 shows **Send again**: check the session's terminal first.
 
-If the agent changes a request while you are answering it, the item says so,
-clears a choice you made, and keeps your note for you to check: **Send**
-reads **Send anyway** until you edit it. An answer that reaches Agent Wrangler
+If the agent changes a request while you are typing a note, the item says so
+and keeps your note for you to check: **Send** reads **Send anyway** until you
+edit it, and an option button shown before the change answers nothing. An answer that reaches Agent Wrangler
 after the request changed is refused with "This request changed since you
 opened it", so it never applies to a question you did not see.
 
@@ -185,11 +188,14 @@ Your answer arrives in the agent's prompt as a message that starts with
 | Include API errors | Off | Adds an item when a session waits on an API error that it will retry |
 | Open requests per session | 5 | The number of unanswered requests one session can have at the same time (1 to 20) |
 | Keep resolved items (days) | 7 | The number of days to keep closed items (1 to 90) |
-| Toast notifications | Off | Shows a toast for each new Needs you item, with a **View request** shortcut |
+| Toast notifications | Off | Shows a toast for each new Needs you item, with its options and a **View request** shortcut |
 
 Toast notifications use the same stack as scheduled-session notifications.
-They show the request title and session context. **View request** opens the
-item; closing the toast leaves the request unchanged. A toast is withdrawn
+They show the request title and session context. A request with one or two
+options shows them as buttons, the recommended one first: a click answers it
+and closes the toast. With more options there is only **View request**, which
+opens the item. If the request closed or changed before your click, the toast
+opens it instead of answering. Closing the toast leaves the request unchanged. A toast is withdrawn
 when the item no longer needs action or you turn the setting off.
 
 Opening or reconnecting a board tab, or turning the setting on, does not

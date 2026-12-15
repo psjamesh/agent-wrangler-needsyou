@@ -31,16 +31,19 @@ The non-obvious decisions behind `public/index.js`, `public/inbox-*.js`,
   answer (`.ibx-d-notice`), or that it will be told when it next checks its
   requests, with why a send did not reach it.
 - When the agent changes a request's title, body or options after the human
-  started an answer, a note says so, a choice made for the old options is
-  cleared, the draft is kept, and **Send** reads **Send anyway** until the
-  human edits the draft. A re-ask with the same text changes nothing visible.
+  started a note, a note says so, the draft is kept, and **Send** reads
+  **Send anyway** until the human edits the draft. A re-ask with the same text changes nothing visible.
   The detail re-renders on every revision, so a frame always carries the
   revision on screen.
 - "Unread" decides only the row dot, never the order or the badge.
 
 ## Keyboard and focus
 
-- Number keys pick an option and focus **Send**, so `Enter` sends. `n` jumps to
+- Number keys focus that option, so `Enter` or `Space` answers with it. A
+  stray number key never answers on its own.
+- When an answered item leaves the queue, focus goes to the next item's row,
+  not its options. A held `Enter` (`repeat`) is consumed outside a text box,
+  so it never opens or answers the next item: that takes fresh presses. `n` jumps to
   the **top open** item in the chosen grouping and order. On the
   top item it moves to the second. On an auto-picked first item it opens that
   item first.
@@ -77,14 +80,24 @@ The non-obvious decisions behind `public/index.js`, `public/inbox-*.js`,
 
 ## Answering
 
+- **One click answers.** An option is a plain button: clicking it sends
+  `inbox-answer` with that option and any note in the box. There is no
+  selected-but-unsent state. `displayOptions` (inbox-model.js) lists an option
+  whose label ends "(Recommended)" (any case) first, shows it without the
+  suffix, with a **Recommended** tag and an accent border. Number labels and
+  keys follow that order, and focus starts on the first option. The agent's
+  answer text still carries the original label.
+- While an answer is sending, every option, the box and **Send** are
+  disabled and the clicked option says "Sending…". Every answer (option,
+  **Send**, **Done**) is checked against the latest graph first: a
+  request that is no longer open, is already sending, or now asks something
+  different (kind, title, body or options changed) sends nothing. A re-ask
+  with the same content stays answerable.
 - The text box is full width with a visible label (F6): "Your answer" for an
-  open question, "Your answer, or a note with your choice" when there are
-  options. There is a 12 px gap before the box and before the button row.
-  **Send** enables for a valid option or nonempty text on every agent request,
-  including saved requests with `allowFreeText: false`. Cmd/Ctrl+Enter follows
-  the same rule. Clicking the selected option again deselects it, keeps the draft
-  and focuses the answer field. Typing alone keeps the choice. Drafts and
-  choices survive graph ticks and detail re-renders.
+  open question, "Add a note before choosing, or answer in your own words"
+  when there are options. **Send** enables for nonempty text, including saved
+  requests with `allowFreeText: false`; Cmd/Ctrl+Enter does the same. Drafts
+  survive graph ticks and detail re-renders.
 - An `action` request with no options has a main **Done** button (F9). It sends
   `done`, or `done` plus the note. **Send** stays as a secondary button.
 - A non-blocking request says "The agent is still working." under its header.
@@ -107,7 +120,14 @@ session's next `needs-you` episode anyway.
 
 The **Toast notifications** setting is off unless `toastNotifications === true`.
 The client uses `api.ui.notify` for each newly seen open item, with its title,
-session context and a **View request** action. Toast titles are capped at 120
+session context and a **View request** action. Core shows at most three
+actions, so a request with one or two options also gets them as buttons, in
+`displayOptions` order, the recommended one (else the first) primary. A click
+re-reads the latest graph and sends `inbox-answer` through `answerPayload`
+only if the item is still open, its `updatedAt` matches the toast and the
+option still exists; otherwise it opens the item, which shows how it closed.
+A request the agent updates while its toast is up raises the toast again with
+the new content. Toast titles are capped at 120
 characters and session context at 80, with whitespace collapsed and an ellipsis
 at a word boundary where possible. The session name is shortened to leave room
 for the task; task names longer than 60 characters are shortened too. These

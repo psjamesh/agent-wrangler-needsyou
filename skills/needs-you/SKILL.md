@@ -76,14 +76,14 @@ request_human_input({
   kind: "decision",
   title: "Commit the specs before spawning workers?",
   body: "The specs in docs/specs/ are uncommitted. Workers cut their worktrees from main, so they won't see uncommitted specs.\n\n**Recommendation:** commit first.",
-  options: [{ id: "commit", label: "Commit first" }, { id: "skip", label: "Don't commit yet" }],
+  options: [{ id: "commit", label: "Commit first (Recommended)" }, { id: "skip", label: "Don't commit yet" }],
   dedupe_key: "commit-specs"
 })
 request_human_input({
   kind: "decision",
   title: "Spawn the WS-1 worker now?",
   body: "WS-1 has no dependencies and blocks WS-2..5.\n\n**Recommendation:** yes, right after the commit.",
-  options: [{ id: "yes", label: "Spawn WS-1 now" }, { id: "wait", label: "Wait" }],
+  options: [{ id: "yes", label: "Spawn WS-1 now (Recommended)" }, { id: "wait", label: "Wait" }],
   dedupe_key: "spawn-ws1"
 })
 ```
@@ -95,9 +95,11 @@ Then it writes the same two questions in chat and ends its turn.
 - **title:** one line naming the decision or action ("Migrate users in place or behind a copy?")
 - **body:** markdown with the context the human needs to answer without opening your
   terminal, the trade-offs, and **your recommendation**
-- **options:** 2-4 short labels when there is a choice. Every request accepts
-  standalone text instead, or an optional note with a selected choice. Omit
-  options for an open question.
+- **options:** 2-4 short labels when there is a choice. Put your recommended
+  option first and end its label with `(Recommended)`: the board highlights it,
+  and the human answers with one click on the card or, with two options or
+  fewer, on the toast. Every request accepts standalone text instead, or an
+  optional note with a selected choice. Omit options for an open question.
 - **allow_free_text:** deprecated and ignored; text replies are always allowed,
   including for existing requests saved with this flag set to `false`.
 - **urgency:** `high` only when waiting is costly

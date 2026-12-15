@@ -67,3 +67,107 @@ test('hard cuts preserve complete emoji', () => {
   assert.equal(toast.title, `${emoji.repeat(59)}…`);
   assert.equal(toast.body, `${emoji.repeat(39)}…`);
 });
+
+function harness({ on = true, items = [] } = {}) {
+  const notifications = [];
+  const resolvers = new Map();
+  const sent = [];
+  const opened = [];
+  const withdrawn = [];
+  const settings = { toastNotifications: on };
+  const api = {
+    settings: () => settings,
+    send: (frame) => sent.push(frame),
+    ui: {
+      notify: (value) => { notifications.push(value); return new Promise((resolve) => resolvers.set(value.id, resolve)); },
+      withdraw: (id) => withdrawn.push(id),
+    },
+  };
+  const toasts = createInboxToasts(api, (id) => opened.push(id));
+  toasts.update({ inbox: { items } });
+  return { toasts, notifications, sent, opened, withdrawn, settings, click: async (id, action) => { resolvers.get(id)(action); await new Promise((r) => setTimeout(r, 0)); } };
+}
+
+const graph = (items) => ({ inbox: { items, sessions: {} } });
+const req = (over = {}) => ({ id: 'r1', sessionId: 's', title: 'Merge or rebase?', state: 'open', source: 'agent', updatedAt: 1, options: [], ...over });
+
+test('two options or fewer go on the toast, the recommended one first and primary', () => {
+  const h = harness();
+  h.toasts.update(graph([req({ options: [{ id: 'merge', label: 'Merge' }, { id: 'rebase', label: 'Rebase (Recommended)' }] })]));
+  assert.deepEqual(h.notifications[0].actions, [
+    { id: 'option:rebase', label: 'Rebase', primary: true },
+    { id: 'option:merge', label: 'Merge', primary: false },
+    { id: 'view', label: 'View request' },
+  ]);
+});
+
+test('with no recommendation the first option is primary', () => {
+  const h = harness();
+  h.toasts.update(graph([req({ options: [{ id: 'y', label: 'Yes' }] })]));
+  assert.deepEqual(h.notifications[0].actions.map((a) => [a.id, a.primary]), [['option:y', true], ['view', undefined]]);
+});
+
+test('more options than fit, or none, give View request only', () => {
+  for (const options of [[], [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }]]) {
+    const h = harness();
+    h.toasts.update(graph([req({ options })]));
+    assert.deepEqual(h.notifications[0].actions, [{ id: 'view', label: 'View request', primary: true }]);
+  }
+});
+
+test('an option click on a still-open request answers it', async () => {
+  const h = harness();
+  const r = req({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+  h.toasts.update(graph([r]));
+  await h.click('r1', 'option:b');
+  assert.deepEqual(h.sent, [{ type: 'inbox-answer', id: 'r1', optionId: 'b' }]);
+  assert.deepEqual(h.opened, []);
+});
+
+test('an option click after the request closed, changed or lost the option opens it instead', async () => {
+  const cases = [
+    (r) => ({ ...r, state: 'resolved', resolvedReason: 'withdrawn', updatedAt: 2 }),
+    (r) => ({ ...r, state: 'answered', answer: { optionId: 'a', delivery: 'pending' } }),
+  ];
+  for (const change of cases) {
+    const h = harness();
+    const r = req({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+    h.toasts.update(graph([r]));
+    h.toasts.update(graph([change(r)]));
+    assert.deepEqual(h.withdrawn, ['r1'], 'the toast is taken down');
+    await h.click('r1', 'option:b');
+    assert.deepEqual(h.sent, []);
+  }
+  const h = harness();
+  const r = req({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+  h.toasts.update(graph([r]));
+  h.toasts.update(graph([{ ...r, options: [{ id: 'a', label: 'A' }], updatedAt: 2 }]));
+  assert.equal(h.notifications.length, 2, 'a changed request re-raises its toast');
+  assert.deepEqual(h.notifications[1].actions.map((a) => a.id), ['option:a', 'view']);
+  await h.click('r1', 'option:a');
+  assert.deepEqual(h.sent, [{ type: 'inbox-answer', id: 'r1', optionId: 'a' }]);
+});
+
+test('an unchanged request is not raised again on later ticks', () => {
+  const h = harness();
+  const r = req({ options: [{ id: 'a', label: 'A' }] });
+  h.toasts.update(graph([r]));
+  h.toasts.update(graph([{ ...r, readAt: 5 }]));
+  assert.equal(h.notifications.length, 1);
+});
+
+test('with toasts turned off an option click sends nothing', async () => {
+  const h = harness();
+  h.toasts.update(graph([req({ options: [{ id: 'a', label: 'A' }] })]));
+  h.settings.toastNotifications = false;
+  await h.click('r1', 'option:a');
+  assert.deepEqual(h.sent, []);
+  assert.deepEqual(h.opened, []);
+});
+
+test('a toast answer carries the revision the toast showed', async () => {
+  const h = harness();
+  h.toasts.update(graph([req({ revision: 4, options: [{ id: 'a', label: 'A' }] })]));
+  await h.click('r1', 'option:a');
+  assert.deepEqual(h.sent, [{ type: 'inbox-answer', id: 'r1', revision: 4, optionId: 'a' }]);
+});

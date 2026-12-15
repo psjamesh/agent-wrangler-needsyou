@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   queueOrder, queueTier, closedOrder, closedAt, closedLabel, filteredList, sessionName, kindLabel, resolvedLabel, ageLabel, waitingLabel,
   sessionMeta, spawnedByLabel, nextAfter, answerPayload, stopsWork, causeOf, itemLabel, itemIconKey, isAlarm,
-  isUrgent, guidanceFor, terminalText, hasDone, donePayload, deliveryProblem, sendingLabel, closeNoticeLabel, isFailed, needsAction,
+  isUrgent, guidanceFor, terminalText, hasDone, donePayload, deliveryProblem, sendingLabel, closeNoticeLabel, isFailed, needsAction, displayOptions,
 } from './inbox-model.js';
 import { ICONS } from './icons.js';
 
@@ -263,4 +263,19 @@ test('answer and Done frames carry the revision the human saw', () => {
   assert.deepEqual(answerPayload(r, { optionId: 'yes' }), { type: 'inbox-answer', id: r.id, revision: 3, optionId: 'yes' });
   assert.deepEqual(answerPayload(r, { text: 'no' }), { type: 'inbox-answer', id: r.id, revision: 3, text: 'no' });
   assert.deepEqual(donePayload(r), { type: 'inbox-answer', id: r.id, revision: 3, text: 'done' });
+});
+
+test('displayOptions marks a "(Recommended)" option, strips the suffix and lists it first', () => {
+  const ids = (item) => displayOptions(item).map((o) => [o.id, o.label, o.recommended]);
+  assert.deepEqual(ids({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }), [['a', 'A', false], ['b', 'B', false]]);
+  assert.deepEqual(ids({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B (Recommended)' }, { id: 'c', label: 'C' }] }),
+    [['b', 'B', true], ['a', 'A', false], ['c', 'C', false]]);
+  assert.deepEqual(ids({ options: [{ id: 'a', label: 'A (recommended)' }, { id: 'b', label: 'B (RECOMMENDED)' }] }),
+    [['a', 'A', true], ['b', 'B', true]], 'case-insensitive, and two keep their order');
+  assert.deepEqual(ids({ options: [{ id: 'a', label: '(Recommended)', description: 'd' }] }), [['a', '(Recommended)', true]],
+    'a label that is only the suffix keeps it');
+  assert.deepEqual(displayOptions({}), []);
+  const item = { options: [{ id: 'a', label: 'A (Recommended)' }] };
+  displayOptions(item);
+  assert.equal(item.options[0].label, 'A (Recommended)', 'the item is not changed');
 });

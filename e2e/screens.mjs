@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { CARD_TITLE, TOAST_TITLE } from './fixtures.mjs';
 
 const [portArg, outArg] = process.argv.slice(2);
 const port = Number(portArg);
@@ -42,6 +43,7 @@ const NEEDS = {
   'e2e-apierr': { waitingFor: 'API Error: 401 invalid x-api-key', waitingReason: 'api-error-blocking' },
 };
 const STATUS = new Map(); // sessionId -> { status, waitingFor, waitingReason }
+const HIDDEN = new Set([CARD_TITLE, TOAST_TITLE]); // request titles kept out of the browser's graph
 
 const failures = [];
 const notes = [];
@@ -52,11 +54,12 @@ const expect = (ok, what) => {
 };
 
 // ── /mcp as a given card, as an agent calls it ───────────────────────────────
+const tokens = JSON.parse(fs.readFileSync(path.join(process.env.E2E_DATA_DIR, 'e2e-tokens.json'), 'utf8'));
 let rpc = 0;
 async function ask(caller, args) {
   const res = await fetch(`${base}/mcp`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'X-AW-Session': caller },
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${tokens[caller]}` },
     body: JSON.stringify({ jsonrpc: '2.0', id: ++rpc, method: 'tools/call', params: { name: 'request_human_input', arguments: args } }),
   });
   const r = await res.json();
@@ -64,7 +67,7 @@ async function ask(caller, args) {
 }
 
 // ── browser ──────────────────────────────────────────────────────────────────
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.E2E_CHROME_CHANNEL ? { channel: process.env.E2E_CHROME_CHANNEL } : {});
 let shotNo = 0;
 const consoleErrors = [];
 
@@ -76,17 +79,25 @@ async function openBoard({ theme = 'dark', width = 1400, height = 900, scale = 2
   const rewrite = (raw) => {
     let m;
     try { m = JSON.parse(raw); } catch { return raw; }
-    if (m.type !== 'graph' || !m.graph) return raw;
+    const graph = m.type === 'graph' ? m.graph : m.type === 'state' ? m : null;
+    if (!graph) return raw;
     lastRaw = raw;
-    for (const list of [m.graph.sessions, m.graph.nodes]) {
+    for (const inbox of [graph.inbox, ...Object.values(graph.ext || {}).map((e) => e?.inbox)]) {
+      if (Array.isArray(inbox?.items)) inbox.items = inbox.items.filter((i) => !HIDDEN.has(i.title));
+    }
+    for (const list of [graph.sessions, graph.nodes]) {
       for (const s of Array.isArray(list) ? list : []) {
         const over = STATUS.get(s.sessionId);
         if (over) Object.assign(s, over, { dormant: false });
       }
     }
+    const compat = graph.compat?.sessionFields;
+    if (compat && typeof compat === 'object') {
+      for (const [sid, over] of STATUS) if (compat[sid]) Object.assign(compat[sid], over, { dormant: false });
+    }
     return JSON.stringify(m);
   };
-  await context.routeWebSocket(/\/ws$/, (ws) => {
+  await context.routeWebSocket(/\/ws(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     toPage = ws;
     server.onMessage((msg) => ws.send(typeof msg === 'string' ? rewrite(msg) : msg));
@@ -161,8 +172,8 @@ try {
       '**Recommendation:** Stripe Elements. The design team signed off on its theme.',
     ].join('\n'),
     options: [
-      { id: 'elements', label: 'Stripe Elements', description: 'Recommended. Less PCI scope.' },
       { id: 'own', label: 'Our own inputs', description: 'Full design control, more PCI work.' },
+      { id: 'elements', label: 'Stripe Elements (Recommended)', description: 'Less PCI scope.' },
     ],
     allow_free_text: true,
     dedupe_key: 'card-form',
@@ -262,13 +273,21 @@ try {
     await shot(page, `item-${slug}`, { note: `detail: "${title}"` });
   }
 
-  // The decision, with an option chosen and a note typed (not sent: its card is live).
+  // The decision: the recommended option first and marked, and a note typed.
+  // No option is clicked: one click answers, and its card is live.
   await rowTitled(page, 'Card form').click();
-  await page.locator('.ibx-option').nth(1).click();
+  await page.waitForTimeout(200);
+  const optionIds = await page.locator('.ibx-detail-pane .ibx-option').evaluateAll((els) => els.map((e) => e.dataset.optionId));
+  expect(optionIds.join(',') === 'elements,own', `the recommended option is listed first (${optionIds.join(',')})`);
+  const badge = (await page.locator('.ibx-detail-pane .ibx-option').first().locator('.ibx-tag-recommended').textContent())?.trim();
+  expect(badge === 'Recommended', 'the recommended option is tagged');
+  const firstLabel = (await page.locator('.ibx-detail-pane .ibx-option-label').first().textContent())?.trim();
+  expect(firstLabel === 'Stripe Elements', `its label is shown without the suffix (${firstLabel})`);
   const note = page.locator('.ibx-detail-pane .ibx-text');
   if (await note.count()) await note.fill('Fine, but keep the input masks we already have.');
   await page.waitForTimeout(200);
-  await shot(page, 'decision-ready-to-send', { note: 'decision with option 2 chosen and a note: what Send would send' });
+  await shot(page, 'decision-one-click', { note: 'decision: the recommended option first and tagged, a note typed to go with a click' });
+  await page.locator('.ibx-detail-pane .ibx-detail').screenshot({ path: path.join(out, 'card-one-click.png') }).catch(() => {});
 
   // Dismiss asks for confirmation.
   await rowTitled(page, 'GitHub app').click();
@@ -284,17 +303,44 @@ try {
   await shot(page, 'keyboard-next', { note: 'after pressing n on the top item: the second item selected, focus ring visible' });
 
   // ── 5. Answering: the archived card, which core refuses to deliver to ─────
-  const archived = await ask('e2e-archived', {
-    kind: 'approval', title: 'Delete the caching spike branch?', options: [{ id: 'yes', label: 'Delete it' }, { id: 'no', label: 'Keep it' }],
-  });
-  if (expect(archived.id, 'the archived card can still raise a request (fixture for a failed delivery)')) {
-    await refresh();
+  HIDDEN.delete(CARD_TITLE);
+  await refresh();
+  const configPath = path.join(process.env.E2E_DATA_DIR, 'config.json');
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  config.extensionSettings = { ...config.extensionSettings, needsyou: { ...config.extensionSettings?.needsyou, toastNotifications: true } };
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+  if (expect(await rowTitled(page, 'caching spike').count() === 1, 'the archived card has a request (seeded before boot)')) {
     await rowTitled(page, 'caching spike').click();
-    await page.locator('.ibx-option').first().click();
-    await page.locator('.ibx-detail-pane .ibx-send').click();
+    await page.locator('.ibx-detail-pane .ibx-option').first().click();
     await page.waitForTimeout(1500);
+    const failed = await page.locator('.ibx-row', { hasText: 'caching spike' }).first().locator('.ibx-tag-failed').textContent().catch(() => '');
+    expect(failed?.trim() === 'Not delivered', 'one click on an option answered (core refused the archived card)');
     await shot(page, 'answer-failed-delivery', { note: 'answer refused by core (archived card): failed delivery state, retry' });
   }
+
+  // ── 5b. A toast answered with one click, again on the archived card ──────
+  // Toasts were turned on before the answer above, whose rebuild carries the
+  // setting to the board; the hidden request then arrives as a new one.
+  HIDDEN.delete(TOAST_TITLE);
+  await refresh();
+  {
+    const toast = page.locator('.toast', { hasText: 'spike notes' }).first();
+    await toast.waitFor({ timeout: 15_000 }).catch(() => {});
+    const labels = (await toast.locator('.toast-action:not(.toast-more)').allTextContents()).map((t) => t.trim());
+    expect(labels.join('|') === 'Keep them|Drop them|View request', `the toast shows the options, recommended first (${labels.join('|')})`);
+    const primary = (await toast.locator('.toast-action-primary').first().textContent().catch(() => ''))?.trim();
+    expect(primary === 'Keep them', `the recommended option is the toast's primary action (${primary})`);
+    await toast.screenshot({ path: path.join(out, 'toast-one-click.png') }).catch(() => {});
+    await shot(page, 'toast-options', { note: 'a toast with the options, the recommended one primary' });
+    await toast.locator('.toast-action', { hasText: 'Keep them' }).click();
+    await page.waitForTimeout(1500);
+    expect(await page.locator('.toast', { hasText: 'spike notes' }).count() === 0, 'clicking an option closes the toast');
+    const answered = await page.locator('.ibx-row', { hasText: 'spike notes' }).first().locator('.ibx-tag-failed').textContent().catch(() => '');
+    expect(answered?.trim() === 'Not delivered', 'the toast click answered (core refused the archived card)');
+  }
+  const after = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  after.extensionSettings.needsyou.toastNotifications = false;
+  fs.writeFileSync(configPath, JSON.stringify(after, null, 2));
 
   // ── 6. Needs clearing on their own → the Closed filter ─────────────────────
   STATUS.delete('e2e-perm');

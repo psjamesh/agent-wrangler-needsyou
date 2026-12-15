@@ -21,6 +21,21 @@
   an expiry, or a notice that could not be sent, comes with the agent's next
   Needs you tool call (`closedWithoutAnswer` in the result), so nothing
   automatic ever wakes a session.
+- **One-click answers.** Clicking an option on a request answers it, with any
+  note typed first. A toast for a request with one or two options shows them
+  as buttons, so you can answer without opening the view. Number keys move to
+  an option rather than choose it.
+- **Recommended option.** An option whose label ends "(Recommended)" is
+  highlighted, tagged and listed first on the card and the toast. The
+  `request_human_input` schema and the skill ask agents to mark their
+  recommendation this way.
+
+### Changed
+
+- The e2e walk-through runs against current Agent Wrangler main again: it
+  follows the state frames on `/ws?api=…`, calls `/mcp` with session tokens and
+  seeds the archived card's requests before boot. `E2E_CHROME_CHANNEL=chrome`
+  uses installed Chrome.
 
 ### Fixed
 

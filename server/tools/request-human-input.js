@@ -16,7 +16,7 @@ export const DESCRIPTION =
   + 'recommendation in the body, when the choice is irreversible. Bad: "Finished the refactor, all '
   + 'tests pass" (that is a status update: say it in chat). '
   + 'Give a one-line title, put context, trade-offs and your recommendation in the body, and offer '
-  + '2-4 options where there is a choice. The human can always reply with standalone text instead, or add a note to a selected option. If you are about to end your turn by asking the human to '
+  + '2-4 options where there is a choice, your recommended one first with "(Recommended)" at the end of its label. The human can always reply with standalone text instead, or add a note to a selected option. If you are about to end your turn by asking the human to '
   + 'choose (next steps, "should I proceed?"), call this, and also write the question, its options '
   + 'and your recommendation in your reply: the human may be chatting with you and should not have '
   + 'to switch to the queue. Don\'t tell them it is in their "Needs you" queue: the board shows them. If they answer in chat, call withdraw_human_request. Asking again with the same dedupe_key updates your earlier request instead of adding one. '
@@ -30,7 +30,7 @@ export function inputSchema({ host }) {
   const z = host.schema.z;
   const optionSchema = z.object({
     id: z.string().max(32).optional().describe('A short lowercase slug (a-z, 0-9, -). Derived from the label when omitted.'),
-    label: z.string().min(1).max(LIMITS.optionLabel).describe('What the human clicks, e.g. "Migrate behind a copy".'),
+    label: z.string().min(1).max(LIMITS.optionLabel).describe('What the human clicks, e.g. "Migrate behind a copy". Put your recommended option first and end its label with (Recommended): the board highlights it and the human can answer with one click.'),
     description: z.string().max(LIMITS.optionDescription).optional().describe('One line on what this option means or costs.'),
   });
 
