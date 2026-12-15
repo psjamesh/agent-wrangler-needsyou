@@ -32,7 +32,7 @@ fi
 
 data="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/needsyou-e2e-XXXXX")"
 mkdir -p "$data/extensions/needsyou" "$data/home"
-node "$here/fixtures.mjs" "$data"
+node "$here/fixtures.mjs" "$data" "$repo"
 rsync -a --exclude .git --exclude e2e "$root/" "$data/extensions/needsyou/"
 port="$(node -e "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")"
 

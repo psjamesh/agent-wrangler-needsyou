@@ -347,7 +347,7 @@ test('the embedded terminal is unmounted when the selection changes and on unmou
   assert.equal(v.mounts[1].unmounted, true);
 });
 
-test('an open agent item: options, a note box, Send only once valid, the note rides with the choice', () => {
+test('an open agent item: one click on an option answers, with any note typed first', () => {
   const v = mountView();
   const d = item({ options: [{ id: 'a', label: 'Rebase', description: 'Keep history linear' }, { id: 'b', label: 'Merge' }], allowFreeText: false });
   v.view.update(graphOf([d]));
@@ -356,50 +356,142 @@ test('an open agent item: options, a note box, Send only once valid, the note ri
   assert.equal(opts.length, 2);
   assert.equal(text(opts[0].querySelector('.ibx-option-label')), 'Rebase');
   assert.equal(text(opts[0].querySelector('.ibx-option-desc')), 'Keep history linear');
-  assert.equal(v.q('.ibx-send').disabled, true);
-  opts[1].click();
-  assert.equal(v.q('.ibx-option[data-option-id="b"]').getAttribute('aria-checked'), 'true');
+  assert.equal(opts[0].getAttribute('role'), null, 'a plain button, not a radio');
+  assert.equal(v.q('.ibx-send').disabled, true, 'Send is for text, and there is none');
+  assert.equal(text(v.q('.ibx-send')), 'Send');
   const ta = v.q('.ibx-text');
-  ta.value = 'because';
+  ta.value = ' because ';
   ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
-  v.q('.ibx-send').click();
-  assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: d.id, optionId: 'b', text: 'because' });
-  assert.equal(v.q('.ibx-send').disabled, true, 'disabled while sending');
-  assert.ok([...v.el.querySelectorAll('.ibx-option')].every((b) => b.disabled));
+  opts[1].click();
+  assert.deepEqual(v.sent.filter((f) => f.type === 'inbox-answer'), [{ type: 'inbox-answer', id: d.id, optionId: 'b', text: 'because' }]);
+  assert.ok([...v.el.querySelectorAll('.ibx-option')].every((b) => b.disabled), 'disabled while sending');
+  assert.equal(v.q('.ibx-text').disabled, true);
+  assert.equal(v.q('.ibx-send').disabled, true);
+  const sentOpt = v.q('.ibx-option[data-option-id="b"]');
+  assert.ok(sentOpt.classList.contains('ibx-chosen'));
+  assert.equal(text(sentOpt.querySelector('.ibx-option-sending')), 'Sending…');
 });
 
-test('clicking the selected choice again preserves drafts for text-only keyboard replies', () => {
+test('a second click while an answer is sending sends nothing more', () => {
+  const v = mountView();
+  const d = item({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  const [first, second] = [...v.el.querySelectorAll('.ibx-option')];
+  first.click();
+  first.disabled = false;
+  second.disabled = false;
+  first.click();
+  second.click();
+  v.q('.ibx-option[data-option-id="b"]').click();
+  assert.equal(v.sent.filter((f) => f.type === 'inbox-answer').length, 1);
+});
+
+test('a click on a request that has since closed or changed sends nothing', () => {
+  const v = mountView();
+  const d = item({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  const stale = v.q('.ibx-option[data-option-id="b"]');
+  v.view.update(graphOf([{ ...d, state: 'resolved', resolvedReason: 'withdrawn', updatedAt: 3 }]));
+  stale.click();
+  assert.equal(v.sent.filter((f) => f.type === 'inbox-answer').length, 0, 'withdrawn');
+
+  const e = item({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+  v.view.update(graphOf([e]));
+  v.view.select(e.id);
+  const gone = v.q('.ibx-option[data-option-id="b"]');
+  v.view.update(graphOf([{ ...e, options: [{ id: 'a', label: 'A' }], updatedAt: 3 }]));
+  gone.click();
+  assert.equal(v.sent.filter((f) => f.type === 'inbox-answer').length, 0, 'the option is gone');
+
+  const f = item({ options: [{ id: 'yes', label: 'Approve preview' }, { id: 'no', label: 'No' }] });
+  v.view.update(graphOf([f]));
+  v.view.select(f.id);
+  const relabelled = v.q('.ibx-option[data-option-id="yes"]');
+  v.view.update(graphOf([{ ...f, options: [{ id: 'yes', label: 'Delete production' }, { id: 'no', label: 'No' }], updatedAt: 3 }]));
+  relabelled.click();
+  assert.equal(v.sent.filter((x) => x.type === 'inbox-answer').length, 0, 'the same option id now asks something else');
+
+  const g = item({ title: 'Deploy preview?', options: [{ id: 'yes', label: 'Yes' }] });
+  v.view.update(graphOf([g]));
+  v.view.select(g.id);
+  const retitled = v.q('.ibx-option[data-option-id="yes"]');
+  v.view.update(graphOf([{ ...g, title: 'Deploy production?', updatedAt: 3 }]));
+  retitled.click();
+  assert.equal(v.sent.filter((x) => x.type === 'inbox-answer').length, 0, 'the question changed');
+});
+
+test('a re-ask with the same content stays answerable', () => {
+  const v = mountView();
+  const d = item({ options: [{ id: 'yes', label: 'Yes' }] });
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  const btn = v.q('.ibx-option[data-option-id="yes"]');
+  v.view.update(graphOf([{ ...d, updatedAt: 3 }]));
+  assert.equal(v.q('.ibx-option[data-option-id="yes"]'), btn, 'not rebuilt');
+  btn.click();
+  assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: d.id, optionId: 'yes' });
+});
+
+test('Send and Done refuse a request that changed under them', () => {
+  const v = mountView();
+  const qn = item({ kind: 'question', title: 'Port?', options: [] });
+  v.view.update(graphOf([qn]));
+  v.view.select(qn.id);
+  const ta = v.q('.ibx-text');
+  ta.value = '8080';
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+  const sendBtn = v.q('.ibx-send');
+  v.view.update(graphOf([{ ...qn, title: 'Password?', updatedAt: 3 }]));
+  sendBtn.click();
+  const act = item({ kind: 'action', title: 'Install the app', options: [] });
+  v.view.update(graphOf([act]));
+  v.view.select(act.id);
+  const done = v.q('.ibx-done');
+  v.view.update(graphOf([{ ...act, title: 'Revoke the app', updatedAt: 3 }]));
+  done.click();
+  assert.equal(v.sent.filter((x) => x.type === 'inbox-answer').length, 0);
+});
+
+test('the recommended option is listed first, marked, and shown without its suffix', () => {
+  const v = mountView();
+  const d = item({ options: [{ id: 'merge', label: 'Merge' }, { id: 'rebase', label: 'Rebase (Recommended)' }, { id: 'squash', label: 'Squash' }] });
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  const opts = [...v.el.querySelectorAll('.ibx-option')];
+  assert.deepEqual(opts.map((o) => o.dataset.optionId), ['rebase', 'merge', 'squash']);
+  assert.deepEqual(opts.map((o) => text(o.querySelector('.ibx-option-num'))), ['1', '2', '3']);
+  assert.equal(text(opts[0].querySelector('.ibx-option-label')), 'Rebase');
+  assert.equal(text(opts[0].querySelector('.ibx-tag-recommended')), 'Recommended');
+  assert.ok(opts[0].classList.contains('ibx-option-recommended'));
+  assert.equal(opts[1].querySelector('.ibx-tag-recommended'), null);
+  v.view.select(d.id, { open: true, focus: true });
+  assert.equal(v.document.activeElement, opts[0], 'focus starts on the recommended option');
+  opts[0].click();
+  assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: d.id, optionId: 'rebase' });
+});
+
+test('a note alone is a free-text answer; Cmd/Ctrl+Enter sends it', () => {
   for (const modifier of ['ctrlKey', 'metaKey']) {
     const v = mountView();
     const d = item({ options: [{ id: 'a', label: 'A' }], allowFreeText: false });
     v.view.update(graphOf([d]));
     v.view.select(d.id);
     const ta = v.q('.ibx-text');
-    assert.ok(ta, 'fixed choices offer an optional note');
-    assert.equal(text(v.q('.ibx-text-label')), 'Your answer, or a note with your choice');
     assert.equal(ta.maxLength, 4000);
     assert.match(text(v.q('.ibx-hint')), /Enter sends/);
     ta.value = ' after lunch ';
     ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
     ta.focus();
     assert.equal(v.q('.ibx-send').disabled, false);
-    assert.equal(v.sent.filter((f) => f.type === 'inbox-answer').length, 0);
-    v.q('.ibx-option').click();
-    const chosenField = v.q('.ibx-text');
     v.view.update(graphOf([{ ...d, readAt: 2 }]));
-    assert.ok(v.q('.ibx-text') === chosenField, 'unchanged tick keeps the field');
+    assert.ok(v.q('.ibx-text') === ta, 'unchanged tick keeps the field');
     v.view.update(graphOf([{ ...d, body: 'More context', updatedAt: 2 }]));
     assert.equal(v.q('.ibx-text').value, ' after lunch ');
-    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'false', 'a choice made before the request changed is cleared');
-    assert.ok(v.q('.ibx-changed'));
-    assert.equal(v.q('.ibx-send').disabled, false);
-    v.q('.ibx-option').click();
-    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'true');
-    v.q('.ibx-option').click();
-    assert.equal(v.q('.ibx-clear-choice'), null);
-    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'false');
-    assert.equal(v.q('.ibx-text').value, ' after lunch ');
-    assert.equal(v.document.activeElement, v.q('.ibx-text'));
+    assert.ok(v.q('.ibx-changed'), 'the request changed under the note');
+    assert.equal(text(v.q('.ibx-send')), 'Send anyway');
+    v.q('.ibx-text').focus();
     const enter = v.press('Enter');
     assert.equal(enter.defaultPrevented, false, 'plain Enter stays in the note');
     assert.equal(v.sent.filter((f) => f.type === 'inbox-answer').length, 0);
@@ -409,32 +501,25 @@ test('clicking the selected choice again preserves drafts for text-only keyboard
   }
 });
 
-test('repeating an option click or shortcut deselects it and requires text before sending', () => {
-  for (const keyboard of [false, true]) {
-    const v = mountView();
-    const d = item({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
-    v.view.update(graphOf([d]));
-    v.view.select(d.id);
-    const choose = (n) => keyboard ? v.press(String(n)) : v.el.querySelectorAll('.ibx-option')[n - 1].click();
-    choose(1);
-    choose(2);
-    assert.equal(v.q('[data-option-id="a"]').getAttribute('aria-checked'), 'false');
-    assert.equal(v.q('[data-option-id="b"]').getAttribute('aria-checked'), 'true');
-    assert.equal(v.q('.ibx-send').disabled, false);
-    choose(2);
-    assert.equal(v.q('[data-option-id="b"]').getAttribute('aria-checked'), 'false');
-    assert.equal(v.q('.ibx-send').disabled, true);
-    assert.equal(v.q('.ibx-clear-choice'), null);
-    assert.equal(v.sent.some((f) => f.type === 'inbox-answer'), false);
-  }
+test('a number key focuses that option and never answers on its own', () => {
+  const v = mountView();
+  const d = item({ options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  v.root.focus();
+  v.press('2');
+  assert.equal(v.document.activeElement, v.q('[data-option-id="b"]'));
+  v.press('1');
+  assert.equal(v.document.activeElement, v.q('[data-option-id="a"]'));
+  assert.equal(v.press('9').defaultPrevented, false);
+  assert.equal(v.sent.some((f) => f.type === 'inbox-answer'), false);
 });
 
-test('removing choices clears the stale selection and keeps the note as a free-text answer', () => {
+test('removing choices keeps the note as a free-text answer', () => {
   const v = mountView();
   const d = item({ kind: 'question', options: [{ id: 'a', label: 'A' }], allowFreeText: false });
   v.view.update(graphOf([d]));
   v.view.select(d.id);
-  v.q('.ibx-option').click();
   const ta = v.q('.ibx-text');
   ta.value = 'another approach';
   ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
@@ -654,17 +739,53 @@ test('the keyboard answers a decision with no mouse', () => {
   assert.equal(v.view.selectedId, d.id);
   assert.equal(v.document.activeElement, v.q('.ibx-option'), 'focus on the primary control');
   v.press('2');
-  assert.equal(v.q('.ibx-option[data-option-id="no"]').getAttribute('aria-checked'), 'true');
-  assert.equal(v.document.activeElement, v.q('.ibx-send'));
+  assert.equal(v.document.activeElement, v.q('.ibx-option[data-option-id="no"]'));
   // Enter on a focused button is the button's own: the browser clicks it.
   const ev = v.press('Enter');
   assert.equal(ev.defaultPrevented, false);
   v.document.activeElement.click();
   assert.deepEqual(v.sent.filter((f) => f.type === 'inbox-answer'), [{ type: 'inbox-answer', id: d.id, optionId: 'no' }]);
-  // The answer lands: selection and focus move to the next item.
+  // The answer lands: selection and focus move to the next item's row.
   v.view.update(graphOf([other, { ...d, state: 'answered', answer: { delivery: 'pending' } }]));
   assert.equal(v.view.selectedId, other.id);
   assert.ok(v.root.contains(v.document.activeElement));
+  assert.equal(v.document.activeElement.dataset.id, other.id);
+});
+
+test('a repeated Enter after a keyboard answer never answers the next request', () => {
+  const v = mountView();
+  const a = item({ createdAt: 1, options: [{ id: 'yes', label: 'Yes (Recommended)' }, { id: 'no', label: 'No' }] });
+  const b = item({ createdAt: 2, options: [{ id: 'go', label: 'Go (Recommended)' }, { id: 'stop', label: 'Stop' }] });
+  v.view.update(graphOf([a, b]));
+  v.root.focus();
+  v.press('n');
+  v.document.activeElement.click();
+  v.view.update(graphOf([{ ...a, state: 'answered', answer: { optionId: 'yes', delivery: 'pending' } }, b]));
+  assert.equal(v.view.selectedId, b.id);
+  // A held Enter: repeats, with native button activation where not prevented.
+  for (let i = 0; i < 5; i++) {
+    const ev = v.press('Enter', { repeat: true });
+    assert.equal(ev.defaultPrevented, true, 'a repeated Enter is consumed');
+    if (!ev.defaultPrevented && v.document.activeElement.tagName === 'BUTTON') v.document.activeElement.click();
+  }
+  assert.deepEqual(v.sent.filter((f) => f.type === 'inbox-answer'), [{ type: 'inbox-answer', id: a.id, optionId: 'yes' }]);
+  assert.equal(v.document.activeElement.dataset.id, b.id, 'focus stays on the row');
+  // A fresh press opens the item; only a further deliberate press answers.
+  const open = v.press('Enter');
+  assert.equal(open.defaultPrevented, true);
+  assert.equal(v.document.activeElement, v.q('.ibx-option[data-option-id="go"]'));
+  const answer = v.press('Enter');
+  if (!answer.defaultPrevented) v.document.activeElement.click();
+  assert.deepEqual(v.sent.filter((f) => f.type === 'inbox-answer').map((f) => f.id), [a.id, b.id]);
+});
+
+test('a held Enter in the note box still types', () => {
+  const v = mountView();
+  const d = item({ kind: 'question', options: [] });
+  v.view.update(graphOf([d]));
+  v.view.select(d.id);
+  v.q('.ibx-text').focus();
+  assert.equal(v.press('Enter', { repeat: true }).defaultPrevented, false);
 });
 
 test('j/k and arrows move the selection; e dismisses; shortcuts ignore typing', () => {
@@ -950,7 +1071,7 @@ test('the answer box has a visible label', () => {
   assert.equal(text(label), 'Your answer');
   assert.equal(label.htmlFor, v.q('.ibx-text').id);
   v.view.select(withOpts.id);
-  assert.equal(text(v.q('.ibx-text-label')), 'Your answer, or a note with your choice');
+  assert.equal(text(v.q('.ibx-text-label')), 'Add a note before choosing, or answer in your own words');
 });
 
 test('an action has a main Done button that answers "done", with the note', () => {
@@ -1654,13 +1775,20 @@ test('editing a draft after the change confirms it; a revision-only re-ask chang
   assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: r1.id, revision: 3, text: 'ok for prod' });
 });
 
-test('a choice made before the options changed is cleared', () => {
+test('one-click answers carry the revision now shown, never the one before a change', () => {
   const v = mountView();
   const r1 = item({ revision: 1, options: [{ id: 'a', label: 'Staging' }, { id: 'b', label: 'Both' }] });
   v.view.update(graphOf([r1]));
   v.view.select(r1.id);
-  v.q('.ibx-option[data-option-id="a"]').click();
+  const ta = v.q('.ibx-text');
+  ta.value = 'after the freeze';
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+  const stale = v.q('.ibx-option[data-option-id="a"]');
   v.view.update(graphOf([{ ...r1, revision: 2, options: [{ id: 'a', label: 'Production' }, { id: 'b', label: 'Both' }], updatedAt: r1.updatedAt + 1 }]));
-  assert.equal(v.q('.ibx-option.ibx-chosen'), null);
-  assert.ok(v.q('.ibx-changed'));
+  assert.ok(v.q('.ibx-changed'), 'the change under the note is called out');
+  stale.click();
+  assert.equal(v.sent.filter((f) => f.type === 'inbox-answer').length, 0, 'the old button answers nothing');
+  v.q('.ibx-option[data-option-id="a"]').click();
+  assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: r1.id, revision: 2, optionId: 'a', text: 'after the freeze' });
+  assert.equal(v.q('.ibx-changed'), null);
 });

@@ -73,18 +73,25 @@ What it covers:
 - each agent request kind: decision, approval, question and action
 - the refused worker, and the card menu that allows it to ask
 - the queue, and the detail of every item
-- a choice with a note, the dismiss confirmation and the `n` key
-- a failed delivery, then needs that clear on their own and the read-only
+- the recommended option listed first and tagged, a note typed beside it, the
+  dismiss confirmation and the `n` key
+- a one-click answer on the card, and on a toast with option buttons (both to
+  the archived card), then needs that clear on their own and the read-only
   resolved view
 - the Light theme and a 375 px width
 
-To get the status needs, it rewrites the graph frames that the browser receives.
-The real observer, reconcile and view then run unchanged. It never clicks a card
-or **Open session**, and it answers only an archived card, so it does not start
-an agent.
+To get the status needs, it rewrites the state frames that the browser receives
+on `/ws?api=…`. The real observer, reconcile and view then run unchanged. It
+never clicks a card or **Open session**, and it answers only an archived card,
+so it does not start an agent. Core refuses `/mcp` from an archived card, so
+`fixtures.mjs` makes that card's requests before boot, and the frame rewrite
+hides them until the answering step. The toast request appears only after the
+run turns **Toast notifications** on in `config.json`, so it arrives as a new
+item. Agents call `/mcp` with the bearer token `fixtures.mjs` issues each card.
 
 1. In `e2e/`, run `npm ci --ignore-scripts`. It uses Playwright's cached
-   Chromium. If you do not have it, run `npx playwright-core install chromium`.
+   Chromium. If you do not have it, run `npx playwright-core install chromium`,
+   or set `E2E_CHROME_CHANNEL=chrome` to use installed Google Chrome, headless.
 2. Run `AW_REPO=<agent-wrangler checkout> e2e/run.sh`.
 3. Open `e2e/screens/`. `INDEX.txt` says what each screenshot shows.
 
@@ -174,7 +181,7 @@ The badge shows 2. If session C asks you the worker's question with
 `request_human_input`, the badge shows 3. That is also correct.
 6. Open the **Needs you** view.
 7. Select the decision for session B.
-8. Choose an option and select **Send**.
+8. Click an option. One click sends it.
 
 Session B's terminal shows a message that starts with `[Needs you]`. The
 decision leaves the list.

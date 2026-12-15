@@ -1,10 +1,11 @@
 // Seeds a throwaway data dir with the cards the screenshot walk-through needs:
-//   node e2e/fixtures.mjs <data dir>
+//   node e2e/fixtures.mjs <data dir> <agent-wrangler checkout>
 // No card has a process (tmux: null), so nothing is ever launched. The status
 // each one shows comes from screens.mjs, which rewrites the graph frames the
 // browser receives (see STATUS in screens.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export const TASK = { id: 't_e2e', name: 'Checkout redesign' };
 
@@ -22,8 +23,16 @@ export const CARDS = {
   'e2e-archived': { name: 'Old spike', intent: 'Spike on caching', archived: true },
 };
 
-const dir = process.argv[2];
-if (dir) {
+// The archived card's requests. screens.mjs hides them from the browser
+// until it answers them; the toast one arrives once toasts are on.
+export const ARCHIVED_ASKS = [
+  { kind: 'approval', title: 'Delete the caching spike branch?', options: [{ id: 'yes', label: 'Delete it' }, { id: 'no', label: 'Keep it' }] },
+  { kind: 'decision', title: 'Keep the spike notes in the wiki?', options: [{ id: 'drop', label: 'Drop them' }, { id: 'keep', label: 'Keep them (Recommended)' }] },
+];
+export const [CARD_TITLE, TOAST_TITLE] = ARCHIVED_ASKS.map((a) => a.title);
+
+const [dir, repo] = process.argv.slice(2);
+if (dir && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const now = Date.now();
   const mappings = {};
   for (const [id, c] of Object.entries(CARDS)) {
@@ -37,4 +46,21 @@ if (dir) {
   fs.writeFileSync(path.join(dir, 'mappings.json'), JSON.stringify(mappings));
   const assignments = Object.fromEntries(Object.keys(CARDS).map((id) => [id, TASK.id]));
   fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [TASK], order: [TASK.id, 'adhoc'], assignments, sessionOrder: {} }));
+  // Each card's session-API bearer token, as core issues one to a launched agent.
+  const { createTokenStore } = await import(pathToFileURL(path.join(repo, 'server/session-api/tokens.js')).href);
+  const tokenStore = createTokenStore({ file: path.join(dir, 'session-tokens.json') });
+  const tokens = Object.fromEntries(Object.keys(CARDS).map((id) => [id, tokenStore.issue(id)]));
+  fs.writeFileSync(path.join(dir, 'e2e-tokens.json'), JSON.stringify(tokens), { mode: 0o600 });
+
+  // Core refuses /mcp from an archived card, so its requests are made before
+  // boot. Answering them is safe: core refuses to deliver to an archived card.
+  const { InboxStore } = await import(new URL('../server/store.js', import.meta.url).href);
+  const { makeRequestHumanInputTool } = await import(new URL('../server/tools/request-human-input.js', import.meta.url).href);
+  const store = new InboxStore({ file: path.join(dir, 'inbox.json') });
+  const host = { stores: { inbox: store }, sessions: { get: () => ({ taskId: TASK.id }) }, rebuild: async () => {} };
+  const request = makeRequestHumanInputTool();
+  for (const args of ARCHIVED_ASKS) {
+    const result = await request.handler({ host, caller: 'e2e-archived' }, args);
+    if (result.isError) throw new Error(JSON.stringify(result));
+  }
 }

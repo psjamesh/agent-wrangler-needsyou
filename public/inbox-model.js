@@ -285,3 +285,16 @@ export function donePayload(item, text = '') {
   if (body.length > 4000) return null;
   return { type: 'inbox-answer', id: item.id, ...revisionOf(item), text: body };
 }
+
+const RECOMMENDED = /\s*\(recommended\)\s*/i;
+
+export const isRecommended = (label) => RECOMMENDED.test(label || '');
+
+// Options as shown: a label ending "(Recommended)" is marked, shown without
+// the suffix, and listed first. The answer still carries the option's id.
+export function displayOptions(item) {
+  const options = (item?.options || []).map((opt) => (isRecommended(opt.label)
+    ? { ...opt, label: opt.label.replace(RECOMMENDED, ' ').trim() || opt.label, recommended: true }
+    : { ...opt, recommended: false }));
+  return [...options.filter((o) => o.recommended), ...options.filter((o) => !o.recommended)];
+}

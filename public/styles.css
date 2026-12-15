@@ -168,6 +168,10 @@
 .ibx-option-num { flex: 0 0 auto; min-width: 1.6em; text-align: center; font-size: 11px; font-family: var(--font-mono, monospace); padding: 1px 4px; border-radius: 4px; background: var(--surface-2); color: var(--fg-muted); }
 .ibx-option-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ibx-option-label { font-size: 13px; overflow-wrap: anywhere; }
+.ibx-option-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ibx-option-recommended { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-muted)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.ibx-tag-recommended { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ibx-option-sending { margin-left: auto; flex: 0 0 auto; font-size: 11px; color: var(--fg-muted); }
 .ibx-option-desc { font-size: 12px; color: var(--fg-muted); overflow-wrap: anywhere; }
 .ibx-field { display: flex; flex-direction: column; gap: 4px; }
 .ibx-text-label { font-size: 12px; color: var(--fg-muted); }

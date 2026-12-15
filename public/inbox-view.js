@@ -21,6 +21,7 @@ import {
   queueOrder, closedOrder, closedAt, closedLabel, FILTERS, itemLabel, itemIconKey, isAlarm, isUrgent, guidanceFor,
   terminalText, resolvedLabel, waitingLabel, ageLabel, sessionMeta, sessionName, spawnedByLabel, inboxOf, isUnread,
   isFailed, nextAfter, answerPayload, hasDone, donePayload, deliveryProblem, causeOf, sendingLabel, closeNoticeLabel,
+  displayOptions,
 } from './inbox-model.js';
 
 export { queueOrder } from './inbox-model.js';
@@ -136,13 +137,12 @@ export function createInboxView(el, api, {
   let pageHidden = false;
   const readSent = new Set();
   const drafts = new Map();
-  const choices = new Map();
   // What each request said when last seen, and the ones that changed under an
   // answer the human had started: that answer is never silently sent against
   // the new text (the server's revision guard backs this up).
-  const asked = new Map();
+  const askedText = new Map();
   const changedUnder = new Set();
-  const sending = new Map(); // id -> { stamp, timer }
+  const sending = new Map(); // id -> { stamp, state, timer, optionId }
 
   const byId = (id) => items.find((i) => i.id === id) || null;
   const selected = () => (selectedId ? order.find((i) => i.id === selectedId) || closed.find((i) => i.id === selectedId) || null : null);
@@ -269,7 +269,7 @@ export function createInboxView(el, api, {
     return JSON.stringify([isTwoPanes(), item.id, item.kind, item.source, item.title, item.body, item.options, item.allowFreeText,
       item.state, item.resolvedReason, item.answer, item.closeNotice, item.status, item.revision, changedUnder.has(item.id), item.blocking, item.urgency, s?.name, s?.taskName, sessionMeta(graph, item),
       isFailed(item) ? deliveryProblem(graph, item).text : null,
-      spawnedByLabel(graph, item), choices.get(item.id) ?? null, confirming === item.id, sending.has(item.id), terminal?.id === item.id]);
+      spawnedByLabel(graph, item), confirming === item.id, sending.get(item.id)?.optionId ?? sending.has(item.id), terminal?.id === item.id]);
   }
 
   function renderDetail() {
@@ -403,43 +403,51 @@ export function createInboxView(el, api, {
     return wrap;
   }
 
+  function optionLabel(opt, className = 'ibx-option-text') {
+    const text = make('span', className);
+    const head = make('span', 'ibx-option-head');
+    head.appendChild(make('span', 'ibx-option-label', opt.label));
+    if (opt.recommended) head.appendChild(make('span', 'ibx-tag ibx-tag-recommended', 'Recommended'));
+    text.appendChild(head);
+    if (opt.description) text.appendChild(make('span', 'ibx-option-desc', opt.description));
+    return text;
+  }
+
+  // One click on an option answers, with any note typed below it. Send is for
+  // an answer in the human's own words.
   function agentOpenActions(item) {
     const wrap = make('div', 'ibx-d-answer');
     const busy = sending.has(item.id);
     const changed = changedUnder.has(item.id);
     if (changed) wrap.appendChild(make('p', 'ibx-changed', 'The agent changed this request after you started answering. Check your answer still fits before you send it.'));
-    const choice = choices.get(item.id) || null;
-    if (item.options.length) {
+    const sentOption = sending.get(item.id)?.optionId ?? null;
+    const options = displayOptions(item);
+    if (options.length) {
       const group = make('div', 'ibx-options');
-      group.setAttribute('role', 'radiogroup');
-      group.setAttribute('aria-label', 'Options');
-      item.options.forEach((opt, i) => {
-        const b = make('button', 'ibx-option');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', 'Answer with one click');
+      options.forEach((opt, i) => {
+        const b = make('button', `ibx-option${opt.recommended ? ' ibx-option-recommended' : ''}`);
         b.type = 'button';
         b.disabled = busy;
         b.dataset.ibxRole = `option-${i + 1}`;
         b.dataset.optionId = opt.id;
-        b.setAttribute('role', 'radio');
-        b.setAttribute('aria-checked', String(choice === opt.id));
-        if (choice === opt.id) b.classList.add('ibx-chosen');
+        if (sentOption === opt.id) b.classList.add('ibx-chosen');
         b.appendChild(make('span', 'ibx-option-num', String(i + 1)));
-        const text = make('span', 'ibx-option-text');
-        text.appendChild(make('span', 'ibx-option-label', opt.label));
-        if (opt.description) text.appendChild(make('span', 'ibx-option-desc', opt.description));
-        b.appendChild(text);
-        b.addEventListener('click', () => choose(item, opt.id));
+        b.appendChild(optionLabel(opt));
+        if (sentOption === opt.id) b.appendChild(make('span', 'ibx-option-sending', 'Sending…'));
+        b.addEventListener('click', () => answerWith(item, opt.id));
         group.appendChild(b);
       });
       wrap.appendChild(group);
-
     }
     const done = hasDone(item);
     const field = make('div', 'ibx-field');
     const ta = make('textarea', 'ibx-text');
     ta.id = `ibx-text-${item.id}`;
-    const label = make('label', 'ibx-text-label', item.options.length ? 'Your answer, or a note with your choice' : done ? 'Add a note (optional)' : 'Your answer');
+    const label = make('label', 'ibx-text-label', options.length ? 'Add a note before choosing, or answer in your own words' : done ? 'Add a note (optional)' : 'Your answer');
     label.htmlFor = ta.id;
-    ta.rows = 3;
+    ta.rows = options.length ? 2 : 3;
     ta.maxLength = 4000;
     ta.disabled = busy;
     ta.dataset.ibxRole = 'text';
@@ -452,7 +460,7 @@ export function createInboxView(el, api, {
         if (b) b.textContent = 'Send';
       }
       const send = detailEl.querySelector('.ibx-send');
-      if (send) send.disabled = busy || !answerPayload(item, { optionId: choices.get(item.id), text: ta.value });
+      if (send) send.disabled = busy || !answerPayload(item, { text: ta.value });
     });
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); send(item); }
@@ -465,8 +473,9 @@ export function createInboxView(el, api, {
       doneBtn.dataset.ibxRole = 'done';
       actions.appendChild(doneBtn);
     }
-    const payload = answerPayload(item, { optionId: choice, text: drafts.get(item.id) || '' });
-    const sendBtn = button(`${done ? '' : 'ibx-primary '}ibx-send`, busy ? 'Sending…' : changed ? 'Send anyway' : 'Send', () => send(item), { disabled: busy || !payload });
+    const payload = answerPayload(item, { text: drafts.get(item.id) || '' });
+    const sendLabel = busy && !sentOption ? 'Sending…' : changed ? 'Send anyway' : 'Send';
+    const sendBtn = button(`${done || options.length ? '' : 'ibx-primary '}ibx-send`, sendLabel, () => send(item), { disabled: busy || !payload });
     sendBtn.dataset.ibxRole = 'send';
     actions.appendChild(sendBtn);
     actions.appendChild(make('span', 'ibx-hint', '⌘/Ctrl+Enter sends'));
@@ -479,7 +488,7 @@ export function createInboxView(el, api, {
   function agentAnsweredActions(item) {
     const wrap = make('div', 'ibx-d-answered');
     const a = item.answer || {};
-    const opt = item.options.find((o) => o.id === a.optionId);
+    const opt = displayOptions(item).find((o) => o.id === a.optionId);
     if (opt) wrap.appendChild(make('p', 'ibx-answer-choice', `You chose: ${opt.label}`));
     if (a.text) wrap.appendChild(make('p', 'ibx-answer-note', `Note: ${a.text}`));
     const problem = deliveryProblem(graph, item);
@@ -505,13 +514,10 @@ export function createInboxView(el, api, {
     if (item.options.length) {
       const list = make('ul', 'ibx-ro-options');
       list.setAttribute('aria-label', 'Options');
-      for (const opt of item.options) {
+      for (const opt of displayOptions(item)) {
         const chosen = a.optionId === opt.id;
         const li = make('li', `ibx-ro-option${chosen ? ' ibx-chosen' : ''}`);
-        const text = make('span', 'ibx-option-text');
-        text.appendChild(make('span', 'ibx-option-label', opt.label));
-        if (opt.description) text.appendChild(make('span', 'ibx-option-desc', opt.description));
-        li.appendChild(text);
+        li.appendChild(optionLabel(opt));
         if (chosen) li.appendChild(make('span', 'ibx-ro-chosen', 'Your choice'));
         list.appendChild(li);
       }
@@ -545,28 +551,50 @@ export function createInboxView(el, api, {
     return list.querySelector(`.ibx-row[data-id="${CSS_escape(id)}"]:not(.ibx-leaving)`);
   }
 
-  function markSending(item) {
+  function markSending(item, optionId = null) {
     const prev = sending.get(item.id);
     if (prev) cancel(prev.timer);
     const timer = schedule(() => { sending.delete(item.id); renderDetail(); }, SEND_TIMEOUT_MS);
-    sending.set(item.id, { stamp: item.updatedAt, state: item.state, timer });
+    sending.set(item.id, { stamp: item.updatedAt, state: item.state, timer, optionId });
   }
 
+  // The item as the latest graph has it, if it still asks what was shown: a
+  // re-ask with the same content stays answerable, a changed one does not.
+  const asked = (item) => JSON.stringify([item.kind, item.title, item.body, item.options]);
+  const answerable = (item) => {
+    const current = byId(item.id);
+    return current && current.source === 'agent' && current.state === 'open' && !sending.has(item.id)
+      && asked(current) === asked(item) ? current : null;
+  };
+
   function send(item) {
-    if (sending.has(item.id)) return;
-    const payload = answerPayload(item, { optionId: choices.get(item.id), text: drafts.get(item.id) || '' });
+    const current = answerable(item);
+    if (!current) return;
+    const payload = answerPayload(current, { text: drafts.get(item.id) || '' });
     if (!payload) return;
     changedUnder.delete(item.id);
-    markSending(item);
+    markSending(current);
+    api.send(payload);
+    renderDetail();
+  }
+
+  function answerWith(item, optionId) {
+    const current = answerable(item);
+    if (!current) return;
+    const payload = answerPayload(current, { optionId, text: drafts.get(item.id) || '' });
+    if (!payload) return;
+    changedUnder.delete(item.id);
+    markSending(current, optionId);
     api.send(payload);
     renderDetail();
   }
 
   function sendDone(item) {
-    if (sending.has(item.id)) return;
-    const payload = donePayload(item, drafts.get(item.id) || '');
+    const current = answerable(item);
+    if (!current) return;
+    const payload = donePayload(current, drafts.get(item.id) || '');
     if (!payload) return;
-    markSending(item);
+    markSending(current);
     api.send(payload);
     renderDetail();
   }
@@ -593,14 +621,6 @@ export function createInboxView(el, api, {
     confirming = item.id;
     renderDetail();
     focusRole('confirm-yes');
-  }
-
-  function choose(item, optionId) {
-    const deselect = choices.get(item.id) === optionId;
-    if (deselect) choices.delete(item.id);
-    else choices.set(item.id, optionId);
-    renderDetail();
-    focusRole(deselect ? 'text' : 'send');
   }
 
   // A blocked session opens on its Terminal, where the prompt is.
@@ -679,9 +699,7 @@ export function createInboxView(el, api, {
     if (isReadOnly(item)) return pick('.ibx-d-session');
     if (item.source === 'status') return pick('[data-ibx-role="primary"]');
     if (isFailed(item)) return pick('[data-ibx-role="primary"]') || pick('[data-ibx-role="dismiss"]');
-    if (hasDone(item) && !choices.get(item.id)) return pick('[data-ibx-role="done"]');
-    const chosen = choices.get(item.id);
-    if (chosen) return pick('[data-ibx-role="send"]');
+    if (hasDone(item)) return pick('[data-ibx-role="done"]');
     return pick('.ibx-option') || pick('[data-ibx-role="text"]') || pick('[data-ibx-role="send"]');
   }
 
@@ -788,13 +806,14 @@ export function createInboxView(el, api, {
     findRow(queueEl, id)?.focus({ preventScroll: false });
   }
 
-  function chooseByNumber(n) {
+  // A number key moves focus to that option; Enter or Space then answers, so
+  // one stray key never answers for the human.
+  function focusOption(n) {
     const item = selected();
     if (!item || item.source !== 'agent' || item.state !== 'open' || sending.has(item.id)) return false;
-    const opt = item.options[n - 1];
-    if (!opt) return false;
-    detailOpen = true;
-    choose(item, opt.id);
+    if (!displayOptions(item)[n - 1]) return false;
+    if (!detailOpen) { detailOpen = true; render(); }
+    focusRole(`option-${n}`);
     return true;
   }
 
@@ -823,6 +842,9 @@ export function createInboxView(el, api, {
   });
 
   root.addEventListener('keydown', (e) => {
+    // A held Enter never acts: its repeats would carry on into the next
+    // request once this one is answered.
+    if (e.key === 'Enter' && e.repeat && !isTyping(e.target)) { e.preventDefault(); e.stopPropagation(); return; }
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     // A handled key stops here, so the board's window-level shortcuts never
     // see it as well.
@@ -846,7 +868,7 @@ export function createInboxView(el, api, {
         if (selected()) { detailOpen = true; detailRequested = true; render(); focusPrimary(); } else next();
         break;
       default:
-        if (/^[1-6]$/.test(e.key)) handled = chooseByNumber(Number(e.key));
+        if (/^[1-6]$/.test(e.key)) handled = focusOption(Number(e.key));
         else handled = false;
     }
     if (handled) consume();
@@ -907,15 +929,9 @@ export function createInboxView(el, api, {
     items = inboxOf(graph)?.items ?? [];
     for (const i of items) {
       const said = JSON.stringify([i.title, i.body, i.options]);
-      const was = asked.get(i.id);
-      if (was !== undefined && was !== said && (drafts.get(i.id)?.trim() || choices.has(i.id))) {
-        changedUnder.add(i.id);
-        choices.delete(i.id);
-      }
-      asked.set(i.id, said);
-    }
-    for (const [id, choice] of choices) {
-      if (!byId(id)?.options.some((opt) => opt.id === choice)) choices.delete(id);
+      const was = askedText.get(i.id);
+      if (was !== undefined && was !== said && drafts.get(i.id)?.trim()) changedUnder.add(i.id);
+      askedText.set(i.id, said);
     }
     const hadFocus = root.contains(doc.activeElement);
     order = queueOrder(items);
@@ -947,7 +963,9 @@ export function createInboxView(el, api, {
     }
     prevOrderIds = orderedOpen().map((i) => i.id);
     render();
-    if (advanced && hadFocus && visible()) focusPrimary();
+    // The next item's row, not its options: a repeated Enter must not answer
+    // a request the human has not read.
+    if (advanced && hadFocus && visible()) (selectedId && findRow(queueEl, selectedId) || root).focus({ preventScroll: true });
   }
 
   function unmount() {
