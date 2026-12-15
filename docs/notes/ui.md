@@ -109,6 +109,38 @@ The non-obvious decisions behind `public/index.js`, `public/inbox-*.js`,
 - An `uncertain` delivery says it may not have reached the session and to
   check its terminal before sending it again.
 
+## A request with questions
+
+A request with `questions` is a stepped card, after Hive's. It shows
+"Question N of M" and a dot per question plus one for the review, then one
+question at a time: its title, its body (sanitised markdown), its options in
+`displayOptions` order with the recommended one tagged, and a note box
+("Or answer in your own words", or "Add a note (optional)" once an option is
+picked). Clicking an option picks it and moves to the next question; it never
+sends. **Skip question** marks it skipped, and writing in its box un-skips it.
+**‹ Back** and **Next ›** move without changing anything, and Cmd/Ctrl+Enter in
+the box is Next. After the last question, **Review your answers** lists each
+question with its choice and note, its own words, or Skipped, each with a
+**Change** link back to it. **Submit answers** sends one `inbox-answer` with
+`answers` for every question and is disabled until at least one is answered.
+There is no single **Send** and no **Done**, even on an `action` request.
+
+- The step, picks and skips live in the view, per item, and the notes in its
+  drafts under `<item id>:q:<question id>`. They survive graph ticks. They are
+  in the detail key, so a step change redraws the card while a keystroke does
+  not.
+- Number keys focus an option of the current question. Moving to a step
+  focuses its heading, not an option, so a held key can't pick on to the next
+  question.
+- A re-ask that changes the questions keeps the step, drops a pick whose
+  option is gone, and warns that the request changed if anything was picked,
+  skipped or written. **Submit** then reads **Submit anyway**, and the answer
+  carries the new revision.
+- A closed or undelivered request lists each question with its answer, or
+  Skipped; one closed unanswered lists the questions alone.
+- Its toast shows "N questions" before the session and only **View request**:
+  the questions are answered on the card.
+
 ## Dismissing
 
 An agent request asks you to confirm inline. For an open request the

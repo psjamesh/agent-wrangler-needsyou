@@ -8,8 +8,9 @@ The non-obvious decisions behind `server/tools/`, `server/answer.js`,
 - **The order of checks:** identity → canAsk → validate → dedupe update → create.
   The store's `maxOpenPerSession` setting is the only per-session limit. Dedupe
   updates work at the cap; answering or withdrawing a request frees its slot.
-- **A dedupe update replaces the request wholesale**: title, body, options and
-  the rest, except `kind`, which can't change. It keeps the item's id and read
+- **A dedupe update replaces the request wholesale**: title, body, options,
+  questions and the rest, except `kind`, which can't change. So a re-ask can
+  turn a request with options into one with questions, or back. It keeps the item's id and read
   state, so the human isn't notified again.
 - **The result** is `structuredContent: { id, state, blocking, updated }` plus
   a lead line. A blocking request is told to end its turn. A non-blocking one
@@ -35,6 +36,33 @@ The non-obvious decisions behind `server/tools/`, `server/answer.js`,
   pre-migration JSON Schemas including descriptions and nested constraints. Both check that `tools/list` keeps the schemas, that a valid call
   succeeds and that an invalid one is refused.
 
+## Several questions in one request
+
+- `questions` follows Hive's `hive_request_input` so that a request valid in
+  Hive is valid here: 2-4 questions, each with a unique slug `id`, a one-line
+  `title` (≤200), an optional markdown `body` (≤4000) and 2-6 options with
+  exactly one label ending "(Recommended)". The tool schema's question object
+  is strict, and `validateAgentRequest` also refuses unknown keys, so a typo
+  fails loudly. Questions can't be combined with top-level `options`, and an
+  `approval` can't have them: an approval is one yes-or-no.
+- **The bundling rule is the skill's, not the server's.** The server can't
+  tell whether two questions depend on each other. The skill and the tool
+  description say to bundle only independent decisions and to ask a dependent
+  one later.
+- **The answer is one `answers` list, one entry per question, in the
+  request's order.** A skipped question has `optionId` and `text` both null.
+  `inbox-answer` may list only the questions answered, in any order; the store
+  fills in the rest as skipped and refuses an answer that skips them all
+  (dismiss the request instead). `optionId` and `text` are refused on a
+  request with questions, and `answers` on one without.
+- **Every answer goes in one delivery.** The text keeps the single-answer
+  first line, then a numbered block per question in Hive's wording, and a last
+  line when any was skipped. It is built from the stored item on every
+  attempt, so retries, the sweep, **Send again** and a restart all resend the
+  same text: `normaliseAnswer` keeps `answers` on load.
+- `list_my_human_requests` lists a request's questions as `{ id, title }` and
+  its answer's `answers`, so an agent recovering an answer gets all of it.
+
 ## Answers
 
 - Every agent request accepts standalone nonempty text instead of a choice,
@@ -49,7 +77,7 @@ The non-obvious decisions behind `server/tools/`, `server/answer.js`,
   `ext:needsyou` and framed as an untrusted peer message that invites a
   `send_message` reply to an address that isn't a session.
 - The text starts `[Needs you] The human answered your request "<title>" (<id>).`,
-  then `Choice:` and `Note:` lines. The skill teaches agents that prefix, so
+  then `Choice:` and `Note:` lines, or one numbered block per question. The skill teaches agents that prefix, so
   the format is a contract (§6).
 - **Answers carry the revision the human saw.** Every item has a `revision`
   that moves when the agent restates it (a dedupe re-ask), when it is answered

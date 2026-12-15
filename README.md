@@ -96,6 +96,14 @@ instead, type in the box and press **Send**. An option whose label ends
 an answer is sending, the options are disabled, so a second click does
 nothing; a request that has since closed or changed is not answered.
 
+An agent can ask up to four separate questions in one request. You see them
+one at a time. Click an option to choose it and go to the next question, or
+press **Skip question**. You can add a note or answer in your own words, and
+**‹ Back** returns to an earlier question. At the end, **Review your answers**
+shows every answer. Click **Change** to go back to a question, or **Submit
+answers** to send all your answers to the agent at once. The toast for such a
+request shows how many questions it has, and **View request** opens it.
+
 ## How to work through the list
 
 Use these keys in the **Needs you** view:
@@ -105,9 +113,9 @@ Use these keys in the **Needs you** view:
 | `n` | Go to the first open item in your chosen grouping and order. If you are on it already, go to the second item |
 | `j` or `↓` | Go down the list |
 | `k` or `↑` | Go up the list |
-| `1` to `6` | Move to that option. Then press `Enter` to answer with it |
+| `1` to `6` | Move to that option. Then press `Enter` to answer with it (or, in a request with several questions, to choose it and go to the next question) |
 | `Enter` | Open the selected item |
-| `⌘ Enter` or `Ctrl Enter` | Send, when you type a note |
+| `⌘ Enter` or `Ctrl Enter` | Send, when you type a note. In a request with several questions, go to the next question |
 | `Esc` | Leave the note, or close the item |
 | `e` | Dismiss the item. For an agent request, you confirm first |
 

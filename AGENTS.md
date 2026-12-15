@@ -96,8 +96,9 @@ These are checked against `server/extensions/index.js` (`validateManifest`), `se
 ## Store notes (`server/store.js`, `server/item.js`)
 
 - `validateAgentRequest(args)` takes the tool's snake_case args (camelCase also accepted) and
-  returns only the agent-chosen fields, `{ kind, title, body, options, allowFreeText, blocking,
-  urgency, dedupeKey, expiresInMinutes }`. `dedupeKey` is the agent's raw key or `null`. The
+  returns only the agent-chosen fields, `{ kind, title, body, options, questions, allowFreeText,
+  blocking, urgency, dedupeKey, expiresInMinutes }`. `options` and `questions` are always both
+  present (one of them empty), so a dedupe re-ask can swap one for the other. `dedupeKey` is the agent's raw key or `null`. The
   caller adds `sessionId`/`taskId`, prefixes the key as `agent:<sid>:<key>` and turns
   `expiresInMinutes` into `expiresAt`.
 - `allow_free_text` is a deprecated, ignored compatibility parameter (still boolean-validated).
@@ -111,7 +112,9 @@ These are checked against `server/extensions/index.js` (`validateManifest`), `se
   run it. Agent input must go through `validateAgentRequest` first, which rejects instead.
 - `answer` checks the answer with `validateAnswer`: the option must exist, an optional note
   may accompany any choice, standalone nonempty text is always allowed, text is ≤ 4000,
-  and an item without options needs text. So `inbox-answer`
+  and an item without options needs text. An item with `questions` takes `answers` instead
+  (one `{ questionId, optionId, text }` per question, skips filled in as nulls, at least one
+  answered) and refuses `optionId`/`text`; `answer.answers` is null otherwise. So `inbox-answer`
   can rely on `store.answer` throwing a message fit for a toast. Given a `revision`
   other than the item's, it throws `CHANGED`.
 - `revision` moves on `update`, `answer` and every close, never on `markRead`.
@@ -123,7 +126,7 @@ These are checked against `server/extensions/index.js` (`validateManifest`), `se
 - `takeCloseNotices(sessionId)` marks the session's undelivered closure notices `delivered`
   (mode `recovered`) and returns those items: the three MCP tools call it on success and put
   them in `closedWithoutAnswer`.
-- `update` takes only open items. An agent item may change `title, body, options,
+- `update` takes only open items. An agent item may change `title, body, options, questions,
   allowFreeText, blocking, urgency, expiresAt`. A status item may change
   `title, body, urgency, status`. `id`, `readAt`, `createdAt` and `dedupeKey` are kept.
 - `rev()` is seeded from the clock at construction, so a restart never reuses a rev a tab saw.
