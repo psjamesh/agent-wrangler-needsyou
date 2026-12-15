@@ -17,9 +17,9 @@ test('sweep entries have the shape the host validates', () => {
   assert.equal(new Set(inboxSweeps.map((s) => s.id)).size, inboxSweeps.length);
 });
 
-test('expiry resolves due open agent items and rebuilds once', async () => {
+test('expiry resolves due open agent items and rebuilds once, but never sends to their session', async () => {
   const now = clock(1_000_000);
-  const h = fakeHost({ now });
+  const h = fakeHost({ now, sessions: [{ sessionId: 's1' }] });
   const logs = withLog(h);
   const due = h.store.create(req('s1', { expiresAt: 1_000_100 }));
   const later = h.store.create(req('s1', { expiresAt: 2_000_000 }));
@@ -33,11 +33,14 @@ test('expiry resolves due open agent items and rebuilds once', async () => {
   assert.equal(h.store.get(due.id).resolvedReason, 'expired');
   assert.equal(h.store.get(later.id).state, 'open');
   assert.equal(h.store.get(never.id).state, 'open');
+  assert.equal(h.store.get(due.id).closeNotice.delivery, 'pending');
   assert.equal(h.calls.rebuild, 1);
   assert.equal(logs.length, 1);
-  assert.doesNotMatch(logs[0], /Q/);
+  assert.doesNotMatch(logs.join('\n'), /Q/);
   await sweep('expiry').run({ host: h.host });
+  await sweep('delivery').run({ host: h.host });
   assert.equal(h.calls.rebuild, 1);
+  assert.equal(h.calls.deliver.length, 0);
 });
 
 test('expiry leaves an answered item alone', async () => {

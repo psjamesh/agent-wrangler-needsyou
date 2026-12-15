@@ -109,7 +109,23 @@ Use these keys in the **Needs you** view:
 | `e` | Dismiss the item. For an agent request, you confirm first |
 
 Sometimes a session cannot accept your answer, for example because it is
-archived. Then the item stays in the list and shows **Retry**.
+archived. Then the item stays in the list and shows **Retry**. If the session
+was busy compacting or starting, your answer waits and is sent again
+automatically. If Agent Wrangler cannot tell whether the answer arrived (it
+restarted mid-send, or the session did not confirm it), the item says so and
+shows **Send again**: check the session's terminal first.
+
+If the agent changes a request while you are answering it, the item says so,
+clears a choice you made, and keeps your note for you to check: **Send**
+reads **Send anyway** until you edit it. An answer that reaches Agent Wrangler
+after the request changed is refused with "This request changed since you
+opened it", so it never applies to a question you did not see.
+
+When a request closes without your answer, because it expired or you
+dismissed it, the agent is told it closed and that nothing was approved. The
+closed item shows why it closed and whether the session was told. A dismissal
+tells the session at once, as an answer would. An expiry never wakes a
+session: the agent is told with its next Needs you tool call.
 
 Use the buttons at the top of the list to choose what it shows:
 
@@ -160,7 +176,7 @@ An agent cannot change this setting.
 
 Agents learn how to ask from the `needs-you` skill that comes with the extension.
 Your answer arrives in the agent's prompt as a message that starts with
-`[Needs you]`.
+`[Needs you]`. So does a notice that a request closed without an answer.
 
 ## Settings
 

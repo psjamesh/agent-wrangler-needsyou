@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   queueOrder, queueTier, closedOrder, closedAt, closedLabel, filteredList, sessionName, kindLabel, resolvedLabel, ageLabel, waitingLabel,
   sessionMeta, spawnedByLabel, nextAfter, answerPayload, stopsWork, causeOf, itemLabel, itemIconKey, isAlarm,
-  isUrgent, guidanceFor, terminalText, hasDone, donePayload, deliveryProblem,
+  isUrgent, guidanceFor, terminalText, hasDone, donePayload, deliveryProblem, sendingLabel, closeNoticeLabel, isFailed, needsAction,
 } from './inbox-model.js';
 import { ICONS } from './icons.js';
 
@@ -224,9 +224,43 @@ test('a failed delivery reads in plain words with the session name', () => {
   const graph = { sessions: [], inbox: { items: [], sessions: { s1: { name: 'Old spike' } } } };
   const f = (deliveryError) => item({ state: 'answered', answer: { delivery: 'failed', deliveryError, at: 1 } });
   assert.deepEqual(deliveryProblem(graph, f('Session s1 is archived; restore it')), {
-    archived: true, text: 'Not delivered: Old spike is archived. Restore it from the archive, then retry, or dismiss this.',
+    archived: true, uncertain: false, text: 'Not delivered: Old spike is archived. Restore it from the archive, then retry, or dismiss this.',
   });
-  assert.deepEqual(deliveryProblem(graph, f('no tmux')), { archived: false, text: 'Not delivered: no tmux' });
+  assert.deepEqual(deliveryProblem(graph, f('no tmux')), { archived: false, uncertain: false, text: 'Not delivered: no tmux' });
   assert.equal(deliveryProblem({ ...graph, history: [{ sessionId: 's1' }] }, f('refused')).archived, true);
   assert.equal(waitingLabel(f('x'), 3 * 60_000), 'answered 2m ago');
+});
+
+test('an answer that may not have arrived needs the human, in plain words', () => {
+  const graph = { sessions: [], inbox: { items: [], sessions: { s1: { name: 'Old spike' } } } };
+  const u = item({ state: 'answered', answer: { delivery: 'uncertain', deliveryError: 'Could not confirm it started a turn.', at: 1 } });
+  assert.equal(isFailed(u), true);
+  assert.equal(needsAction(u), true);
+  assert.deepEqual(deliveryProblem(graph, u), {
+    archived: false, uncertain: true,
+    text: 'May not have reached Old spike: Could not confirm it started a turn. Check its terminal. Send it again only if it did not arrive, or dismiss this.',
+  });
+  const waiting = item({ state: 'answered', answer: { delivery: 'pending', retryAt: 5, deliveryError: 'The agent is still compacting its context.', at: 1 } });
+  assert.equal(needsAction(waiting), false);
+  assert.equal(sendingLabel(waiting), 'Answer waiting to send: The agent is still compacting its context. It is retried automatically.');
+  assert.equal(sendingLabel(item({ state: 'answered', answer: { delivery: 'sending', at: 1 } })), 'Answer sending');
+});
+
+test('a closed request says whether its session was told', () => {
+  const closed = (closeNotice) => item({ state: 'resolved', resolvedReason: 'expired', closeNotice });
+  assert.equal(closeNoticeLabel(closed(null)), '');
+  assert.equal(closeNoticeLabel(item({ state: 'open' })), '');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'delivered', deliveryMode: 'live' })), 'The session was told.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'delivered', deliveryMode: 'recovered' })), 'The session was told when it next checked its requests.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'sending' })), 'Telling the session…');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'pending' })), 'The session will be told when it next checks its requests.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'failed', deliveryError: 'No session s1.' })), 'The session will be told when it next checks its requests. Not sent: No session s1.');
+  assert.equal(closeNoticeLabel(closed({ delivery: 'uncertain', deliveryError: 'x' })), 'The session will be told when it next checks its requests. Not sent: x');
+});
+
+test('answer and Done frames carry the revision the human saw', () => {
+  const r = item({ revision: 3, options: [{ id: 'yes', label: 'Yes' }] });
+  assert.deepEqual(answerPayload(r, { optionId: 'yes' }), { type: 'inbox-answer', id: r.id, revision: 3, optionId: 'yes' });
+  assert.deepEqual(answerPayload(r, { text: 'no' }), { type: 'inbox-answer', id: r.id, revision: 3, text: 'no' });
+  assert.deepEqual(donePayload(r), { type: 'inbox-answer', id: r.id, revision: 3, text: 'done' });
 });

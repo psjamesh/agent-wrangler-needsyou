@@ -390,8 +390,11 @@ test('clicking the selected choice again preserves drafts for text-only keyboard
     assert.ok(v.q('.ibx-text') === chosenField, 'unchanged tick keeps the field');
     v.view.update(graphOf([{ ...d, body: 'More context', updatedAt: 2 }]));
     assert.equal(v.q('.ibx-text').value, ' after lunch ');
-    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'true');
+    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'false', 'a choice made before the request changed is cleared');
+    assert.ok(v.q('.ibx-changed'));
     assert.equal(v.q('.ibx-send').disabled, false);
+    v.q('.ibx-option').click();
+    assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'true');
     v.q('.ibx-option').click();
     assert.equal(v.q('.ibx-clear-choice'), null);
     assert.equal(v.q('.ibx-option').getAttribute('aria-checked'), 'false');
@@ -486,6 +489,36 @@ test('an answered item that failed to deliver shows the answer, the error and Re
   assert.deepEqual(v.sent.at(-1), { type: 'inbox-retry', id: f.id });
 });
 
+test('an answer that may not have arrived offers Send again, which confirms the resend', () => {
+  const v = mountView();
+  const f = failedItem({ answer: { optionId: null, text: 'go', at: 1, delivery: 'uncertain', deliveryError: 'Could not confirm it started a turn.', attempts: 1 } });
+  v.view.update(graphOf([f]));
+  v.view.select(f.id);
+  assert.match(text(v.q('.ibx-delivery')), /^May not have reached Worker: Could not confirm it started a turn\. Check its terminal\./);
+  assert.equal(text(v.q('.ibx-retry')), 'Send again');
+  v.q('.ibx-dismiss').click();
+  assert.equal(text(v.q('.ibx-confirm-text')), 'The agent will not get your answer.');
+  v.q('.ibx-confirm-no').click();
+  v.q('.ibx-retry').click();
+  assert.deepEqual(v.sent.at(-1), { type: 'inbox-retry', id: f.id, confirm: true });
+});
+
+test('a closed request says whether its session was told, and a waiting answer says it retries', () => {
+  const v = mountView();
+  const e = item({ title: 'Expired', state: 'resolved', resolvedReason: 'expired', updatedAt: 19 * MIN, closeNotice: { delivery: 'failed', deliveryError: 'No session s1.' } });
+  const w = failedItem({ title: 'Waiting', answer: { optionId: null, text: 'go', at: 1, delivery: 'pending', retryAt: 20 * MIN, deliveryError: 'The agent is still compacting its context.', attempts: 1 } });
+  v.view.update(graphOf([e, w]));
+  v.filter('closed').click();
+  v.view.select(e.id);
+  assert.equal(text(v.q('.ibx-d-closed-reason')), 'Closed: expired');
+  assert.equal(text(v.q('.ibx-d-notice')), 'The session will be told when it next checks its requests. Not sent: No session s1.');
+  v.view.update(graphOf([{ ...e, closeNotice: { delivery: 'delivered' } }, w]));
+  assert.equal(text(v.q('.ibx-d-notice')), 'The session was told.');
+  v.view.select(w.id);
+  assert.equal(text(v.q('.ibx-d-closed-reason')), 'Answer waiting to send: The agent is still compacting its context. It is retried automatically.');
+  assert.equal(v.q('.ibx-retry'), null);
+});
+
 test('a failed delivery to an archived session names it, and Dismiss leads', () => {
   for (const [why, f, core] of [
     ['the error says archived', failedItem({ answer: { optionId: null, text: 'x', at: 1, delivery: 'failed', deliveryError: 'Session s1 is archived; restore it first', attempts: 1 } }), {}],
@@ -502,14 +535,14 @@ test('a failed delivery to an archived session names it, and Dismiss leads', () 
   }
 });
 
-test('dismissing an agent item asks first: the agent will not be told', () => {
+test('dismissing an agent item asks first: the agent will be told it closed unanswered', () => {
   const v = mountView();
   const d = item();
   v.view.update(graphOf([d]));
   v.view.select(d.id);
   v.q('.ibx-dismiss').click();
   assert.equal(v.sent.filter((f) => f.type === 'inbox-dismiss').length, 0);
-  assert.equal(text(v.q('.ibx-confirm-text')), 'The agent will not be told.');
+  assert.equal(text(v.q('.ibx-confirm-text')), 'The agent will be told it closed without an answer.');
   v.q('.ibx-confirm-no').click();
   assert.equal(v.q('.ibx-confirm'), null);
   v.q('.ibx-dismiss').click();
@@ -1583,4 +1616,51 @@ test('blocked storage still permits presentation changes and native select keys 
   select.focus();
   assert.equal(v.press('ArrowDown').defaultPrevented, false);
   assert.equal(v.view.selectedId, null);
+});
+
+test('a draft started before the agent changed the request is never sent against the new text unseen', () => {
+  const v = mountView();
+  const r1 = item({ title: 'Approve staging?', revision: 1, options: [{ id: 'yes', label: 'Yes' }] });
+  v.view.update(graphOf([r1]));
+  v.view.select(r1.id);
+  const ta = v.q('.ibx-text');
+  ta.value = 'approved';
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+  v.view.update(graphOf([{ ...r1, title: 'Approve production?', revision: 2, updatedAt: r1.updatedAt + 1 }]));
+  assert.match(text(v.q('.ibx-changed')), /The agent changed this request after you started answering/);
+  assert.equal(text(v.q('.ibx-send')), 'Send anyway');
+  assert.equal(v.q('.ibx-text').value, 'approved', 'the draft is kept for the human to check');
+  v.q('.ibx-send').click();
+  assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: r1.id, revision: 2, text: 'approved' });
+});
+
+test('editing a draft after the change confirms it; a revision-only re-ask changes nothing but the revision sent', () => {
+  const v = mountView();
+  const r1 = item({ title: 'Approve staging?', revision: 1 });
+  v.view.update(graphOf([r1]));
+  v.view.select(r1.id);
+  let ta = v.q('.ibx-text');
+  ta.value = 'ok';
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+  v.view.update(graphOf([{ ...r1, revision: 2, updatedAt: r1.updatedAt + 1 }]));
+  assert.equal(v.q('.ibx-changed'), null, 'same text, nothing to check');
+  v.view.update(graphOf([{ ...r1, title: 'Approve prod?', revision: 3, updatedAt: r1.updatedAt + 2 }]));
+  ta = v.q('.ibx-text');
+  ta.value = 'ok for prod';
+  ta.dispatchEvent(new v.window.Event('input', { bubbles: true }));
+  assert.equal(v.q('.ibx-changed'), null);
+  assert.equal(text(v.q('.ibx-send')), 'Send');
+  v.q('.ibx-send').click();
+  assert.deepEqual(v.sent.at(-1), { type: 'inbox-answer', id: r1.id, revision: 3, text: 'ok for prod' });
+});
+
+test('a choice made before the options changed is cleared', () => {
+  const v = mountView();
+  const r1 = item({ revision: 1, options: [{ id: 'a', label: 'Staging' }, { id: 'b', label: 'Both' }] });
+  v.view.update(graphOf([r1]));
+  v.view.select(r1.id);
+  v.q('.ibx-option[data-option-id="a"]').click();
+  v.view.update(graphOf([{ ...r1, revision: 2, options: [{ id: 'a', label: 'Production' }, { id: 'b', label: 'Both' }], updatedAt: r1.updatedAt + 1 }]));
+  assert.equal(v.q('.ibx-option.ibx-chosen'), null);
+  assert.ok(v.q('.ibx-changed'));
 });

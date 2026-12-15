@@ -1,6 +1,6 @@
 import { AGENT_KINDS, URGENCIES, LIMITS, validateAgentRequest } from '../item.js';
 import { canAsk, refusalText } from '../can-ask.js';
-import { okResult, errorResult, NO_IDENTITY } from './result.js';
+import { okWithNotices, errorResult, NO_IDENTITY } from './result.js';
 
 // Raise a decision or action the human must take, as an item in their "Needs
 // you" queue. The asking session is the caller's own card id, never an
@@ -85,8 +85,9 @@ export function makeRequestHumanInputTool({ now = Date.now } = {}) {
         } catch (err) {
           return errorResult(String(err.message || err));
         }
+        const notices = store.takeCloseNotices(caller);
         await host.rebuild();
-        return okResult({ id: item.id, state: item.state, blocking: item.blocking, updated: true }, nextStep(item.blocking));
+        return okWithNotices({ id: item.id, state: item.state, blocking: item.blocking, updated: true }, nextStep(item.blocking), notices);
       }
 
       let item;
@@ -103,8 +104,9 @@ export function makeRequestHumanInputTool({ now = Date.now } = {}) {
       } catch (err) {
         return errorResult(`${err.message}. Withdraw a request you no longer need with withdraw_human_request, or wait for the human's answers.`);
       }
+      const notices = store.takeCloseNotices(caller);
       await host.rebuild();
-      return okResult({ id: item.id, state: item.state, blocking: item.blocking, updated: false }, nextStep(item.blocking));
+      return okWithNotices({ id: item.id, state: item.state, blocking: item.blocking, updated: false }, nextStep(item.blocking), notices);
     },
   };
 }

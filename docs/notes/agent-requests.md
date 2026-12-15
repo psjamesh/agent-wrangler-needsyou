@@ -51,10 +51,56 @@ The non-obvious decisions behind `server/tools/`, `server/answer.js`,
 - The text starts `[Needs you] The human answered your request "<title>" (<id>).`,
   then `Choice:` and `Note:` lines. The skill teaches agents that prefix, so
   the format is a contract (§6).
-- `deliverAnswer` treats anything but `mode: live | dormant` as failed, and
-  records `error` results and throws the same way. It never throws for a
-  failed delivery. If the item moved on while the delivery was in flight (it was
-  withdrawn, say), it records nothing.
+- **Answers carry the revision the human saw.** Every item has a `revision`
+  that moves when the agent restates it (a dedupe re-ask), when it is answered
+  and when it closes, but not when it is read. `inbox-answer` with a revision
+  other than the current one is refused with "This request changed since you
+  opened it", so an answer never applies to text the human did not see. A
+  closed request is refused with why it closed. `revision` is optional, so an
+  older tab still works; every frame this repo builds sends it.
+- **Each delivery attempt is recorded before it is made.** `deliverAnswer`
+  persists `sending` with an attempt id before awaiting `host.deliver`, so a
+  restart mid-send is visible on the next load: the answer becomes
+  `uncertain`, because it may already be in the session. An outcome for an
+  attempt that is no longer the latest is dropped, and only one attempt runs at
+  a time.
+- **`host.deliver`'s `outcome` decides what failed means.** `live`/`dormant`
+  with `outcome: 'unknown'` (sent, but no turn confirmed, or the woken
+  terminal was not ready) and `error` with `outcome: 'unknown'` are
+  `uncertain`, not delivered: up to 0.1.18 they counted as delivered and could
+  be lost silently. `error` with `outcome: 'rejected'` (compacting, starting)
+  sent nothing, so the `delivery` sweep retries it after 30 s, doubling to
+  10 min, five times. Anything else is `failed` and waits for **Retry**.
+  `uncertain` (also a thrown `host.deliver`) is never resent automatically:
+  **Send again** sends `confirm: true`. Automatic retries don't count toward the human's five.
+- **Listing is a receipt.** `list_my_human_requests` returning an answered
+  request marks it delivered (`deliveryMode: 'recovered'`): the agent has the
+  answer, so the human is not asked to resend it.
+- **Closure notices.** An unanswered agent request that expires or that the
+  human dismisses gets a short `[Needs you] … closed without an answer`
+  message (contracts §6), with its own receipt on `closeNotice`. A blocking
+  agent would otherwise wait for an answer that never comes. A withdrawal is
+  the agent's own act and an archived card refuses delivery, so neither gets
+  one; the closed item still says why it closed.
+- **Nothing automatic sends a closure notice.** `host.deliver` to a stopped or
+  dormant card resumes it and launches a billed agent, and the session
+  projection cannot prove a card is live: a stopped card that captured exit
+  output projects as `status: 'idle'`, not `dormant`. The host has no
+  send-without-waking primitive. So only the human's dismissal sends a notice
+  through `host.deliver`, once, as an answer would (the human acted). An
+  expiry, a notice cut off by a restart and one the dismissal could not deliver
+  wait for the agent's next successful Needs you tool call, whose result
+  carries them (`takeCloseNotices`, `closedWithoutAnswer`). The cost: an agent
+  that never calls a Needs you tool again never hears of an expiry, so a
+  blocking agent should still list its requests when it resumes. The queen
+  ruled on 2026-12-15 that automatic notices must never wake a card.
+- **One send at a time per session.** Answers, retries, the sweep and closure
+  notices go through one queue per session (`enqueue` in `server/answer.js`):
+  two concurrent pastes into one terminal can fuse into one prompt. A queued
+  job re-reads the item and sends only if it still should (an answer's first
+  send needs `attempts === 0`, a retry the attempt count it was clicked at).
+- **A thrown `host.deliver` is `uncertain`**: the live path can throw after
+  pasting.
 - **Delivering to a dormant card wakes it**, which launches the agent. Keep that
   in mind when testing: `scripts/dev-smoke.mjs` delivers only to an archived
   card, which is refused.

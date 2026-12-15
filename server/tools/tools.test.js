@@ -284,10 +284,28 @@ test('list_my_human_requests lists only the caller\'s agent requests: open, answ
   assert.deepEqual(out.structuredContent.requests, [
     { id: gone, kind: 'decision', title: 'gone', state: 'resolved', resolvedReason: 'withdrawn', resolvedNote: 'User answered in chat', answer: null },
     { id: open, kind: 'question', title: 'open', state: 'open', resolvedReason: null, resolvedNote: null, answer: null },
-    { id: answered, kind: 'decision', title: 'answered', state: 'answered', resolvedReason: null, resolvedNote: null, answer: { optionId: null, text: 'go' } },
+    { id: answered, kind: 'decision', title: 'answered', state: 'resolved', resolvedReason: 'delivered', resolvedNote: null, answer: { optionId: null, text: 'go' } },
     { id: recent, kind: 'decision', title: 'recent', state: 'resolved', resolvedReason: 'delivered', resolvedNote: null, answer: { optionId: 'a', text: null } },
   ]);
   assert.deepEqual(JSON.parse(out.content[0].text), out.structuredContent);
+  assert.equal(store.get(answered).answer.deliveryMode, 'recovered', 'a listed answer counts as received');
+});
+
+test('list_my_human_requests is the receipt for a stuck answer, and only the caller\'s', async () => {
+  const { request, list, as, store, calls } = setup();
+  const mine = (await request.handler(as('s1'), ask())).structuredContent.id;
+  const theirs = (await request.handler(as('s2'), ask())).structuredContent.id;
+  for (const id of [mine, theirs]) {
+    store.answer(id, { text: 'go' });
+    store.setDelivery(id, { delivery: 'uncertain', deliveryError: 'not confirmed' });
+  }
+  const before = calls.rebuild;
+  await list.handler(as('s1'), {});
+  assert.equal(calls.rebuild, before + 1);
+  assert.deepEqual([store.get(mine).state, store.get(mine).resolvedReason, store.get(mine).answer.delivery], ['resolved', 'delivered', 'delivered']);
+  assert.equal(store.get(theirs).answer.delivery, 'uncertain');
+  await list.handler(as('s1'), {});
+  assert.equal(calls.rebuild, before + 1, 'nothing new to receive, no rebuild');
 });
 
 test('request_human_input ignores false compatibility flags on creation and dedupe updates', async () => {

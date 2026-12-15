@@ -1,3 +1,5 @@
+import { deliverCloseNotice } from '../answer.js';
+
 // The human reading and dismissing items. The graph is the read path, so these
 // only mutate and rebuild; a bad payload throws, which the router toasts.
 const MAX_IDS = 200;
@@ -20,7 +22,18 @@ export const dismissHandler = {
   async handler(msg, host) {
     const { id } = msg ?? {};
     if (typeof id !== 'string' || !id) throw new Error('inbox-dismiss needs an item id');
-    if (host.stores.inbox.resolve(id, 'dismissed')) await host.rebuild();
+    const store = host.stores.inbox;
+    const closed = store.resolve(id, 'dismissed');
+    if (!closed) return;
+    await host.rebuild();
+    // A blocking agent would otherwise wait for an answer that never comes.
+    if (closed.closeNotice) {
+      try {
+        await deliverCloseNotice(host, store, id);
+      } finally {
+        await host.rebuild();
+      }
+    }
   },
 };
 

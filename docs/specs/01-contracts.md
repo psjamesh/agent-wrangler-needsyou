@@ -86,10 +86,14 @@ interface Item {
   createdAt: number; updatedAt: number;  // epoch ms
   readAt: number | null;
   expiresAt: number | null;
-  answer: null | {
+  revision: number;         // 1 at creation; +1 on update, answer and close, never on markRead;
+                            // missing in older files reads as 1
+  answer: null | Receipt & {
     optionId: string | null; text: string | null; at: number;
-    delivery: 'pending' | 'delivered' | 'failed'; deliveryError: string | null; attempts: number;
+    revision: number | null;  // the item revision the human answered
   };
+  closeNotice: null | Receipt;  // resolved agent items closed unanswered as `expired` or
+                                // `dismissed`: telling the session it closed without an answer
   status?: {                // status items only
     waitingFor: string | null;
     waitingReason: string | null;
@@ -99,9 +103,23 @@ interface Item {
 }
 ```
 
+```ts
+interface Receipt {                      // how one message is getting to the asking session
+  delivery: 'pending' | 'sending' | 'delivered' | 'failed' | 'uncertain';
+  deliveryError: string | null;          // ≤500 chars; also the reason a retry is waiting
+  attempts: number;                      // every attempt, counted when it starts
+  retries: number;                       // automatic retries scheduled
+  attemptId: string | null;              // the attempt under way while 'sending'
+  lastAttemptAt: number | null; retryAt: number | null;   // retryAt: when an automatic retry is due
+  deliveredAt: number | null;
+  deliveryMode: 'live' | 'dormant' | 'recovered' | null;  // recovered: the agent listed it itself
+}
+```
+
 - **Unread:** `state === 'open' && readAt === null`. It only decides the row dot,
   never toast notifications, the order or the badge.
-- **Needs action:** `state === 'open'`, or an `answered` item whose delivery `failed`.
+- **Needs action:** `state === 'open'`, or an `answered` item whose delivery is `failed` or
+  `uncertain`. A `pending` answer waiting for an automatic retry needs nothing from the human.
 - **Validation:** `validateAgentRequest(args) -> { ok, value | error }` and `normaliseItem(raw)`
   enforce every limit, and nowhere else does.
 
@@ -123,8 +141,16 @@ class InboxStore {
                                                          // patch ⊆ { title, body, options, allowFreeText, blocking,
                                                          //   urgency, expiresAt, status }, all validated as in create
   markRead(ids: string[]): number
-  answer(id, { optionId?, text? }): Item                 // open -> answered, delivery 'pending'
-  setDelivery(id, { delivery, deliveryError? }): Item    // success -> resolved('delivered')
+  answer(id, { optionId?, text?, revision? }): Item      // open -> answered, delivery 'pending'; a revision
+                                                         //   other than the item's throws CHANGED
+  beginDelivery(id, channel = 'answer' | 'closeNotice'): string | null   // -> attempt id; persisted 'sending';
+                                                         //   null if nothing to send or already sending
+  finishDelivery(id, channel, attemptId, { delivery, deliveryError?, deliveryMode?, retryAt? }): Item | null
+                                                         // null for a stale attempt; answer delivered -> resolved('delivered')
+  markReceived(id): Item | null                          // answered -> resolved('delivered'), mode 'recovered'
+  takeCloseNotices(sessionId): Item[]                    // pending/failed/uncertain notices -> delivered,
+                                                         //   mode 'recovered'; returns those items
+  setDelivery(id, { delivery, deliveryError? }): Item    // direct set, kept for tests; success -> resolved('delivered')
   resolve(id, reason, { note }?): Item | null            // idempotent; null if already resolved; note → resolvedNote
   resolveWhere(pred, reason): Item[]
   remove(ids: string[]): number
@@ -152,6 +178,8 @@ class InboxStore {
   - Writes: temp-file + rename.
   - `DATA_DIR`: `process.env.AW_DATA_DIR || ~/.agent-wrangler`.
   - Corrupt file: renamed `inbox.json.corrupt-<ts>`, and the store starts empty, logged once.
+  - On load, an answer still `sending` (the server stopped mid-send) becomes `uncertain`, and a
+    closure notice still `sending` becomes `pending`; the change is written back at once.
 
 ## 4. Graph contribution (`server/graph.js`, WS-1)
 
@@ -159,7 +187,7 @@ class InboxStore {
 graph: ({ host }) => ({ inbox: {
   rev,
   unread,     // open && readAt === null
-  open,       // open + answered-with-failed-delivery
+  open,       // open + answered with a failed or uncertain delivery
   items,      // open + answered, then resolved updated < 24 h ago; ≤200, newest first
   sessions: { [sessionId]: { name, taskId, taskName, spawnedBy, canAsk, canAskOverride } },
   // listed: item sessions, every session with spawnedBy set, and each listed session's spawner (0.1.1, F4),
@@ -179,9 +207,9 @@ Handlers are `{ type, handler(msg, host, reply) }`. Each mutation ends with
 | type | payload | owner | effect |
 | --- | --- | --- | --- |
 | `inbox-mark-read` | `{ ids: string[] }` (≤200) | WS-1 `handlers/read.js` | `store.markRead` |
-| `inbox-dismiss` | `{ id }` | WS-1 `handlers/read.js` | `resolve(id,'dismissed')`; a status item stays dismissed for that episode only |
-| `inbox-answer` | `{ id, optionId?, text? (≤4000) }` | WS-2 `handlers/answer.js` | `store.answer`, then `deliverAnswer` (§6) |
-| `inbox-retry` | `{ id }` | WS-2 `handlers/answer.js` | re-deliver an `answered` + `failed` item |
+| `inbox-dismiss` | `{ id }` | WS-1 `handlers/read.js` | `resolve(id,'dismissed')`; a status item stays dismissed for that episode only; an unanswered agent request sends its closure notice (§6) |
+| `inbox-answer` | `{ id, revision?, optionId?, text? (≤4000) }` | WS-2 `handlers/answer.js` | `store.answer`, then `deliverAnswer` (§6). With `revision`, refused if the request changed since |
+| `inbox-retry` | `{ id, confirm? }` | WS-2 `handlers/answer.js` | re-deliver an `answered` item that is `failed`, `uncertain` (needs `confirm: true`) or waiting to retry |
 | `inbox-set-can-ask` | `{ sessionId, allowed: boolean \| null }` | WS-2 `handlers/answer.js` | `setCanAskOverride`; `null` restores the default |
 | `inbox-observe` | `{ sessions: ObservedSession[], complete: true }` | WS-3 `handlers/observe.js` | `reconcile(store, sessions, { settings, now })` → `{ opened, updated, resolved }` |
 
@@ -196,21 +224,56 @@ entries, strings ≤500 chars.
 
 ## 6. Answer delivery (`server/answer.js`, WS-2)
 
-`deliverAnswer(host, store, id) -> Promise<Item>` calls `host.deliver(item.sessionId, text)`. The
-real `host.deliver` doesn't throw for a refusal (confirmed by WS-1 against agent-wrangler main):
-- it resolves `{ mode: 'live' | 'dormant' }` on success → `setDelivery('delivered')`
-- it resolves `{ mode: 'error', error }` on failure, including archived or unknown cards →
-  `setDelivery('failed', error)`
-- if it does throw anyway, treat that as `failed` with the message. `deliverAnswer` never throws
-  for a delivery failure.
+`deliverAnswer(host, store, id, { ready? }) -> Promise<Item>` queues the send behind any other
+send to the same session (answers, retries, the sweep and a dismissal's notice share one queue per
+session, so two pastes never overlap). When its turn comes it re-reads the item and sends only if
+`ready(item)` still holds, then starts an attempt (`beginDelivery`, persisted as `sending`), calls
+`host.deliver(item.sessionId, text)` and records the outcome (`finishDelivery`). It never throws
+for a delivery failure. `host.deliver` resolves:
 
-Text format:
+| result | recorded as | then |
+| --- | --- | --- |
+| `{ mode: 'live' \| 'dormant' }` | `delivered` | the item resolves as `delivered` |
+| `{ mode: 'live' \| 'dormant', outcome: 'unknown', error }` | `uncertain` | it may not have landed: the human checks, and only an explicit resend (`confirm`) sends it again |
+| `{ mode: 'error', outcome: 'rejected', error }` | `pending` + `retryAt` | nothing was sent (compacting, starting): retried automatically after 30 s, doubling to 10 min, at most 5 times, then `failed` |
+| `{ mode: 'error', outcome: 'unknown', error }` | `uncertain` | as above |
+| a throw | `uncertain` | it may have thrown after pasting |
+| `{ mode: 'error', error }`, anything else | `failed` | the human retries (at most 5 attempts that were not automatic retries) |
+
+An outcome for an attempt that is no longer the latest is dropped. The `delivery` sweep (every
+15 s) sends, oldest first, every answer that is `pending` and due: one never attempted because
+the server stopped first, or one waiting for an automatic retry. It never sends a closure notice.
+`list_my_human_requests` returning an answered request marks it `delivered` with mode
+`recovered`: the agent has read it.
+
+Answer text:
 
 ```
 [Needs you] The human answered your request "<title>" (<item id>).
 Choice: <option label> (<option id>)        ← omitted when no option
 Note: <free text>                           ← omitted when empty
 ```
+
+An agent request closed without an answer as `expired` (the expiry sweep) or `dismissed` (the
+human) gets a closure notice (`closeNotice`, a receipt). The host cannot send without waking:
+`host.deliver` to a stopped or dormant card resumes it and launches a billed agent, and the session
+projection cannot prove a card is live. So only the human's own act sends one through
+`host.deliver`: `inbox-dismiss` calls `deliverCloseNotice(host, store, id)` once, like an answer.
+Its outcome is recorded with the same receipt rules, except that a `rejected` send is `failed`, not
+retried. Every other notice (an expiry, one cut off by a restart, one the dismissal could not
+deliver) is handed to the agent with its next successful call to `request_human_input`,
+`list_my_human_requests` or `withdraw_human_request`: `store.takeCloseNotices(sessionId)` marks
+each `delivered` with mode `recovered`, and the result adds `closedWithoutAnswer: [{ id, title,
+resolvedReason }]` (left out when empty) with the closure text in its lead. A withdrawal is the
+agent's own act and an archived card refuses delivery, so neither gets one. Closure text:
+
+```
+[Needs you] Your request "<title>" (<item id>) closed without an answer: <it expired | the human dismissed it>.
+No choice or approval was given. If you still need it, ask again with request_human_input; otherwise carry on without it.
+```
+
+Delivering an answer, or a dismissal's notice, to a dormant card wakes it, which launches the
+agent. Nothing automatic (a sweep, a restart) ever sends a closure notice.
 
 We deliberately do not use mail. Extension mail is sent as `ext:needsyou` and framed as an untrusted
 peer message inviting a `send_message` reply to an address that isn't a session.

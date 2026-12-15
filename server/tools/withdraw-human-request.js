@@ -1,5 +1,5 @@
 import { LIMITS } from '../item.js';
-import { okResult, errorResult, NO_IDENTITY } from './result.js';
+import { okWithNotices, errorResult, NO_IDENTITY } from './result.js';
 
 // Withdraw one of the caller's own requests: it no longer needs the human
 // (the answer came another way, or the question went away). An answer that
@@ -31,7 +31,8 @@ export const withdrawHumanRequestTool = {
     if (!reason) return errorResult('reason is required: one short sentence on why the request no longer needs the human');
     if (reason.length > LIMITS.resolvedNote) return errorResult(`reason must be at most ${LIMITS.resolvedNote} characters`);
     const done = store.resolve(item.id, 'withdrawn', { note: reason });
+    const notices = store.takeCloseNotices(caller);
     await host.rebuild();
-    return okResult({ id: done.id, state: done.state, resolvedReason: done.resolvedReason, resolvedNote: done.resolvedNote });
+    return okWithNotices({ id: done.id, state: done.state, resolvedReason: done.resolvedReason, resolvedNote: done.resolvedNote }, null, notices);
   },
 };

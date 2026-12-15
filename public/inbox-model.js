@@ -81,7 +81,9 @@ export function resolvedLabel(item) {
   return RESOLVED_LABELS[item?.resolvedReason] || 'resolved';
 }
 
-export const isFailed = (item) => item?.state === 'answered' && item.answer?.delivery === 'failed';
+// An answer that needs the human again: refused, or it may not have arrived.
+export const isFailed = (item) => item?.state === 'answered' && ['failed', 'uncertain'].includes(item.answer?.delivery);
+export const isUncertain = (item) => item?.state === 'answered' && item.answer?.delivery === 'uncertain';
 export const needsAction = (item) => item?.state === 'open' || isFailed(item);
 export const isUnread = (item) => item?.state === 'open' && item.readAt === null;
 // Only what stops a session interrupts the human (spec "Interrupt only when work has stopped").
@@ -193,14 +195,39 @@ export function isArchivedSession(graph, sessionId) {
 // A failed delivery, in plain words, with the session's name (F3).
 export function deliveryProblem(graph, item) {
   const error = item?.answer?.deliveryError || '';
+  if (isUncertain(item)) {
+    return {
+      archived: false,
+      uncertain: true,
+      text: `May not have reached ${sessionName(graph, item.sessionId)}${error ? `: ${error}` : '.'} Check its terminal. Send it again only if it did not arrive, or dismiss this.`,
+    };
+  }
   const archived = isArchivedSession(graph, item.sessionId) || /\barchived\b/i.test(error);
   if (archived) {
     return {
       archived,
+      uncertain: false,
       text: `Not delivered: ${sessionName(graph, item.sessionId)} is archived. Restore it from the archive, then retry, or dismiss this.`,
     };
   }
-  return { archived, text: error ? `Not delivered: ${error}` : 'Not delivered.' };
+  return { archived, uncertain: false, text: error ? `Not delivered: ${error}` : 'Not delivered.' };
+}
+
+// An answer on its way: sending now, or waiting to retry a session that was not ready.
+export function sendingLabel(item) {
+  const a = item?.answer;
+  if (a?.delivery === 'pending' && a.retryAt) return `Answer waiting to send${a.deliveryError ? `: ${a.deliveryError}` : ''} It is retried automatically.`;
+  return 'Answer sending';
+}
+
+// Whether the asking session was told its request closed without an answer.
+export function closeNoticeLabel(item) {
+  const n = item?.state === 'resolved' ? item.closeNotice : null;
+  if (!n) return '';
+  if (n.delivery === 'delivered') return n.deliveryMode === 'recovered' ? 'The session was told when it next checked its requests.' : 'The session was told.';
+  if (n.delivery === 'sending') return 'Telling the session…';
+  const why = n.deliveryError ? ` Not sent: ${n.deliveryError}` : '';
+  return `The session will be told when it next checks its requests.${why}`;
 }
 
 export function shortId(id) {
@@ -233,6 +260,10 @@ export function nextAfter(prevOrder, removedId, order) {
   return order[0].id;
 }
 
+// The revision the human is looking at: the server refuses the answer if the
+// agent has changed the request since.
+const revisionOf = (item) => (Number.isInteger(item?.revision) ? { revision: item.revision } : {});
+
 // What Send would carry, or null when it would be refused (mirrors the
 // store's validateAnswer so the button can say so before a round trip).
 export function answerPayload(item, { optionId = null, text = '' } = {}) {
@@ -241,7 +272,7 @@ export function answerPayload(item, { optionId = null, text = '' } = {}) {
   const note = String(text ?? '').trim();
   if (!choice && !note) return null;
   if (note.length > 4000) return null;
-  return { type: 'inbox-answer', id: item.id, ...(choice ? { optionId: choice } : {}), ...(note ? { text: note } : {}) };
+  return { type: 'inbox-answer', id: item.id, ...revisionOf(item), ...(choice ? { optionId: choice } : {}), ...(note ? { text: note } : {}) };
 }
 
 // An action request with no options gets a Done button (F9).
@@ -252,5 +283,5 @@ export function donePayload(item, text = '') {
   const note = String(text ?? '').trim();
   const body = note ? `done\n\n${note}` : 'done';
   if (body.length > 4000) return null;
-  return { type: 'inbox-answer', id: item.id, text: body };
+  return { type: 'inbox-answer', id: item.id, ...revisionOf(item), text: body };
 }

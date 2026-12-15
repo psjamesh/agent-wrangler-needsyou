@@ -12,7 +12,11 @@ export const STATES = ['open', 'answered', 'resolved'];
 export const RESOLVED_REASONS = [
   'delivered', 'withdrawn', 'answered-elsewhere', 'status-cleared', 'dismissed', 'session-archived', 'expired',
 ];
-export const DELIVERIES = ['pending', 'delivered', 'failed'];
+export const DELIVERIES = ['pending', 'sending', 'delivered', 'failed', 'uncertain'];
+export const DELIVERY_MODES = ['live', 'dormant', 'recovered'];
+// Reasons an unanswered agent request closes that its session is told about.
+// A withdrawal is the agent's own act and an archived card refuses delivery.
+export const NOTICE_REASONS = ['expired', 'dismissed'];
 export const URGENCIES = ['normal', 'high'];
 export const STATUS_CAUSES = ['permission', 'question', 'trust', 'sign-in', 'update', 'container', 'api-error', 'other'];
 export const OPTION_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -138,6 +142,8 @@ export function validateAgentRequest(args) {
 }
 
 const optStr = (v, max) => (isStr(v) ? v.slice(0, max) : null);
+const optTime = (v) => (isTime(v) ? v : null);
+const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
 
 function ref(v, name) {
   if (!isStr(v) || !v || v.length > MAX_REF) throw new Error(`inbox item ${name} must be a non-empty string`);
@@ -160,15 +166,29 @@ function normaliseOptions(raw) {
   return out;
 }
 
+// How one message (an answer, or a closure notice) is getting to the session.
+export function normaliseReceipt(r = {}) {
+  return {
+    delivery: DELIVERIES.includes(r.delivery) ? r.delivery : 'pending',
+    deliveryError: optStr(r.deliveryError, LIMITS.deliveryError),
+    attempts: count(r.attempts),
+    retries: count(r.retries),
+    attemptId: isStr(r.attemptId) ? r.attemptId.slice(0, 40) : null,
+    lastAttemptAt: optTime(r.lastAttemptAt),
+    retryAt: optTime(r.retryAt),
+    deliveredAt: optTime(r.deliveredAt),
+    deliveryMode: DELIVERY_MODES.includes(r.deliveryMode) ? r.deliveryMode : null,
+  };
+}
+
 function normaliseAnswer(a) {
   if (!a || typeof a !== 'object') throw new Error('inbox item answer is missing');
   return {
     optionId: isStr(a.optionId) && OPTION_ID_RE.test(a.optionId) ? a.optionId : null,
     text: isStr(a.text) ? a.text.slice(0, LIMITS.answerText) : null,
     at: isTime(a.at) ? a.at : 0,
-    delivery: DELIVERIES.includes(a.delivery) ? a.delivery : 'pending',
-    deliveryError: optStr(a.deliveryError, LIMITS.deliveryError),
-    attempts: Number.isInteger(a.attempts) && a.attempts >= 0 ? a.attempts : 0,
+    revision: Number.isInteger(a.revision) && a.revision >= 1 ? a.revision : null,
+    ...normaliseReceipt(a),
   };
 }
 
@@ -218,11 +238,14 @@ export function normaliseItem(raw) {
     updatedAt: isTime(raw.updatedAt) ? raw.updatedAt : createdAt,
     readAt: isTime(raw.readAt) ? raw.readAt : null,
     expiresAt: !status && isTime(raw.expiresAt) ? raw.expiresAt : null,
+    revision: Number.isInteger(raw.revision) && raw.revision >= 1 ? raw.revision : 1,
     // An open item has never been answered; an answered one always has been. A
     // resolved one keeps whatever it had (a delivered answer, or none).
     answer: raw.state === 'open' || !has(raw.answer) ? null : normaliseAnswer(raw.answer),
   };
   if (raw.state === 'answered' && !item.answer) throw new Error('an answered inbox item needs its answer');
+  // Telling the session that its request closed unanswered.
+  item.closeNotice = resolved && !status && raw.closeNotice && typeof raw.closeNotice === 'object' ? normaliseReceipt(raw.closeNotice) : null;
   if (status) {
     const s = raw.status;
     if (!s || typeof s !== 'object') throw new Error('a status item needs its status');
@@ -251,4 +274,6 @@ export function validateAnswer(item, { optionId, text } = {}) {
 }
 
 export const isUnread = (item) => item.state === 'open' && item.readAt === null;
-export const needsAction = (item) => item.state === 'open' || (item.state === 'answered' && item.answer?.delivery === 'failed');
+// An answer the human must see to again: it was refused, or may not have arrived.
+export const deliveryStuck = (item) => item.state === 'answered' && ['failed', 'uncertain'].includes(item.answer?.delivery);
+export const needsAction = (item) => item.state === 'open' || deliveryStuck(item);

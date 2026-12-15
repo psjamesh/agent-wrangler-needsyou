@@ -97,7 +97,7 @@ const want = {
   tools: ['request_human_input', 'withdraw_human_request', 'list_my_human_requests'],
   handlers: ['inbox-mark-read', 'inbox-dismiss', 'inbox-answer', 'inbox-retry', 'inbox-set-can-ask', 'inbox-observe'],
   settings: ['includeTransientApiErrors', 'maxOpenPerSession', 'retentionDays', 'toastNotifications'],
-  sweeps: ['retention', 'expiry', 'retention-boot'],
+  sweeps: ['retention', 'expiry', 'delivery', 'retention-boot'],
 };
 const got = {
   tools: loaded.tools.filter((t) => t.extId === manifest.id).map((t) => t.name),

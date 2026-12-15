@@ -99,8 +99,9 @@ test('normaliseItem fills a complete item and clips text', () => {
   assert.equal('extra' in item, false);
   assert.deepEqual(Object.keys(item), [
     'id', 'source', 'kind', 'sessionId', 'taskId', 'title', 'body', 'options', 'allowFreeText', 'blocking', 'urgency',
-    'dedupeKey', 'state', 'resolvedReason', 'resolvedNote', 'createdAt', 'updatedAt', 'readAt', 'expiresAt', 'answer',
+    'dedupeKey', 'state', 'resolvedReason', 'resolvedNote', 'createdAt', 'updatedAt', 'readAt', 'expiresAt', 'revision', 'answer', 'closeNotice',
   ]);
+  assert.equal(item.revision, 1);
 });
 
 test('normaliseItem keeps a resolved item\'s note single-lined and clipped, and drops it otherwise', () => {

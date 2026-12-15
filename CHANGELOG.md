@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Answers never apply to a changed request.** Every request has a
+  `revision`. An answer sent against an earlier one, because the agent
+  restated the request meanwhile, is refused with "This request changed since
+  you opened it". `inbox-answer` takes an optional `revision`; frames without
+  one are still accepted.
+- **Delivery receipts.** Each answer records its attempts, when it was
+  delivered and how (`live`, `dormant`, or `recovered` when the agent listed it
+  with `list_my_human_requests`). A session that is compacting or starting is
+  retried automatically with backoff. An answer cut off by a restart, or one the
+  session did not confirm, is marked as possibly undelivered and offers
+  **Send again** instead of being counted as delivered.
+- **Closure notices.** When an unanswered request expires or you dismiss it,
+  the asking session gets a `[Needs you] … closed without an answer` message,
+  and the closed item shows whether it was told. A dismissal sends it at once;
+  an expiry, or a notice that could not be sent, comes with the agent's next
+  Needs you tool call (`closedWithoutAnswer` in the result), so nothing
+  automatic ever wakes a session.
+
+### Fixed
+
+- An answer the session never confirmed (Agent Wrangler reports `outcome:
+  'unknown'`, for example a woken terminal that was not ready) was counted as
+  delivered. Sends to one session no longer overlap.
+
 ## 0.1.18
 
 ### Added

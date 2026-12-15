@@ -43,11 +43,17 @@ ticket keys, chat channels, colleague names, credentials. Keep examples generic
   named `test`, `tests`, `__tests__`, `spec` or `__mocks__`, `node_modules`, and the root `skills/`.
   Even so, keep the manifest in `server/manifest.js` with the root `index.js` only re-exporting it,
   and have tests import `./manifest.js`, never the root: the scanner's rule can change.
-- **`host.sessions.*` has no `status`, `waitingFor` or `waitingReason`.** Only the browser's graph
-  does, so status detection runs client-side (`public/observer.js` → `inbox-observe`).
+- **`host.sessions.*` has no `waitingFor`.** Status detection runs client-side
+  (`public/observer.js` → `inbox-observe`). The projection does carry `status` (null when the
+  board has no node for the card), `dormant`, `snoozedUntil` and `suspendPending` (host API
+  ≥1.59), but cannot prove a card is live: a stopped card with exit output projects as `idle`,
+  not dormant. So no sweep or restart path may call `host.deliver` for a closure notice.
 - **`host.deliver(sessionId, text)` resolves to `{ mode: 'live' | 'dormant' }` on success and
   `{ mode: 'error', error }` on failure**, including an archived card, which it refuses. It does
-  not return `{ ok }`, and it does not throw for a refusal. Treat `mode === 'error'` as failed.
+  not return `{ ok }`, and it does not throw for a refusal. It may add `outcome`: `'rejected'`
+  (nothing sent: the agent was compacting or starting) or `'unknown'` (it may or may not have
+  landed), even alongside `live`/`dormant`. `classifyDelivery` in `server/answer.js` maps every
+  shape; a `live` result is not proof of receipt.
 - **Signatures:** a control handler is `handler(msg, host, reply)`; throw to report an error (the
   router sends it to the requesting tab as a toast). An MCP tool is `handler({ host, caller }, args)`,
   `caller` being the card id.
@@ -106,9 +112,17 @@ These are checked against `server/extensions/index.js` (`validateManifest`), `se
 - `answer` checks the answer with `validateAnswer`: the option must exist, an optional note
   may accompany any choice, standalone nonempty text is always allowed, text is ≤ 4000,
   and an item without options needs text. So `inbox-answer`
-  can rely on `store.answer` throwing a message fit for a toast.
-- `setDelivery` counts an attempt on every `delivered`/`failed` (`answer.attempts`); `pending`
-  does not count. `deliveryError` is clipped to 500 characters.
+  can rely on `store.answer` throwing a message fit for a toast. Given a `revision`
+  other than the item's, it throws `CHANGED`.
+- `revision` moves on `update`, `answer` and every close, never on `markRead`.
+- Sends go through `beginDelivery` (persists `sending`, counts the attempt, returns an attempt
+  id) and `finishDelivery` (drops an outcome for a stale attempt). The answer and the closure
+  notice (`closeNotice`) share that receipt shape. On load, `sending` answers and 0.1.18-era
+  `pending` answers with no attempt recorded become `uncertain`: they may already be in the
+  session. `setDelivery` remains for tests. `deliveryError` is clipped to 500 characters.
+- `takeCloseNotices(sessionId)` marks the session's undelivered closure notices `delivered`
+  (mode `recovered`) and returns those items: the three MCP tools call it on success and put
+  them in `closedWithoutAnswer`.
 - `update` takes only open items. An agent item may change `title, body, options,
   allowFreeText, blocking, urgency, expiresAt`. A status item may change
   `title, body, urgency, status`. `id`, `readAt`, `createdAt` and `dedupeKey` are kept.

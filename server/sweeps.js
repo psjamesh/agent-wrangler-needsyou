@@ -1,4 +1,6 @@
-// Expiry and retention sweeps (docs/specs/ws5-lifecycle.md). A sweep is
+import { deliverAnswer, isDue } from './answer.js';
+
+// Expiry, delivery and retention sweeps (docs/specs/ws5-lifecycle.md). A sweep is
 // `{ id, everyMs, run({ host }) }`, fire-and-forget; a throw is logged by the host.
 // Quiet by design: one log line only on a tick that changed something, counts only.
 
@@ -36,6 +38,37 @@ async function resolveExpired(host) {
   }
 }
 
+// Sends every answer still waiting, oldest first: never attempted (the
+// server stopped first) or due an automatic retry. Closure notices are never
+// sent from here: a sweep is not the human acting, and sending could wake a
+// card. They wait for the agent's next tool call. One send at a time; a sweep
+// tick that finds one still running leaves it to that run.
+const running = new WeakSet();
+async function sendDue(host) {
+  const store = host.stores.inbox;
+  if (running.has(store)) return;
+  running.add(store);
+  let sent = 0;
+  try {
+    for (const { id } of store.snapshot().reverse()) {
+      // Re-read: an earlier send in this tick may have taken long enough for
+      // this item to be received, dismissed, archived or removed meanwhile.
+      const item = store.get(id);
+      const t = store.now();
+      let after;
+      if (item?.state === 'answered' && isDue(item.answer, t)) after = await deliverAnswer(host, store, id);
+      else continue;
+      if (after?.updatedAt !== item.updatedAt) sent++;
+    }
+  } finally {
+    running.delete(store);
+  }
+  if (sent) {
+    host.log?.(`delivery sent ${sent} waiting message${sent === 1 ? '' : 's'}`);
+    await host.rebuild();
+  }
+}
+
 // Sweeps have only `everyMs`, so the "once, 30 s after activation" retention
 // run is a short-interval sweep that does its work on its first tick for each
 // store instance. The wrangler builds the store afresh on every activation, so
@@ -46,6 +79,7 @@ export function makeSweeps() {
   return [
     { id: 'retention', everyMs: 60 * 60 * 1000, run: ({ host }) => removeExpiredResolved(host) },
     { id: 'expiry', everyMs: 60 * 1000, run: ({ host }) => resolveExpired(host) },
+    { id: 'delivery', everyMs: 15 * 1000, run: ({ host }) => sendDue(host) },
     {
       id: 'retention-boot',
       everyMs: BOOT_DELAY_MS,
